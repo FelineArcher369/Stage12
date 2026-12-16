@@ -1,6 +1,6 @@
 STAGE 12
 
-The rally car, stages, buildings, cockpit, foliage geometry, sound synthesis, HUD
+The rally car, stages, buildings, cockpit, foliage geometry, audio processing, HUD
 and course art are original. Car numbers and paint schemes are fictional.
 
 Poly Haven provides CC0 source assets under https://polyhaven.com/license
@@ -24,3 +24,35 @@ Rapier · Apache 2.0 · rapier.txt
 Barlow and Barlow Condensed · SIL Open Font License · barlow.txt and barlow-condensed.txt
 
 Spoken calls use the browser speech synthesizer and available system voices.
+
+Recordings for Web Audio
+Sources from Freesound, dedicated to the public domain under CC0 1.0
+https://creativecommons.org/publicdomain/zero/1.0/
+Clips have been cropped, filtered, resampled, level matched, and looped or faded.
+The powertrain uses short excerpts resampled to a common engine cycle.
+Car model names identify the sources only. The vehicle in Stage 12 is fictional.
+
+WRX exhaust · ulose2piranha
+https://freesound.org/people/ulose2piranha/sounds/273334/
+Renault 19 underhood acceleration · lovretta
+https://freesound.org/people/lovretta/sounds/141240/
+Turbo spooling and blow off · EwanPenman11
+https://freesound.org/people/EwanPenman11/sounds/659544/
+Stick shift · Heigh-hoo
+https://freesound.org/people/Heigh-hoo/sounds/82807/
+Car crash · squareal
+https://freesound.org/people/squareal/sounds/237375/
+Car peels off · therisingorder
+https://freesound.org/people/therisingorder/sounds/271337/
+Front wheel on a gravel road · felix.blume
+https://freesound.org/people/felix.blume/sounds/685231/
+Forest birds · Magnesus
+https://freesound.org/people/Magnesus/sounds/723913/
+Crickets at night in a forest · LukaCafuka
+https://freesound.org/people/LukaCafuka/sounds/750874/
+Rain inside a car · Framefive
+https://freesound.org/people/Framefive/sounds/143120/
+Berlin rooftop ambience · danner
+https://freesound.org/people/danner/sounds/426894/
+Distant beach waves · loganzsound
+https://freesound.org/people/loganzsound/sounds/886409/
