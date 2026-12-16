@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Stage 12 — Rally</title>
+    <meta name="theme-color" content="#111417" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%23ff5423' d='M9 4h8L8 28H0zm13 0h8l-9 24h-8z'/%3E%3C/svg%3E"
+    />
+  </head>
+  <body>
+    <canvas id="road"></canvas>
+    <div id="menu">
+      <header>
+        <div class="brand"><b></b>STAGE<i>12</i></div>
+        <nav>
+          <button id="solo" class="active">Solo</button><button id="friends">Multiplayer</button
+          ><button id="garage">Garage</button>
+        </nav>
+        <button id="settings">
+          <svg viewBox="0 0 24 24">
+            <path d="M3 6h6m4 0h8M3 12h11m4 0h3M3 18h3m4 0h11M9 4h4v4H9zm5 6h4v4h-4zM6 16h4v4H6z" />
+          </svg>
+          Settings
+        </button>
+      </header>
+      <section id="setup">
+        <div class="eyebrow" id="sub"></div>
+        <h1 id="title"></h1>
+        <div id="details"></div>
+        <div id="lighting">
+          <button id="day">
+            <svg viewBox="0 0 24 24">
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 1v4m0 14v4M1 12h4m14 0h4M4 4l3 3m10 10 3 3M4 20l3-3M17 7l3-3" /></svg
+            >Day</button
+          ><button id="night">
+            <svg viewBox="0 0 24 24"><path d="M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z" /></svg>Night
+          </button>
+          <button id="conditions">
+            <svg viewBox="0 0 24 24">
+              <path
+                d="M6 15a4 4 0 1 1 .2-8A6 6 0 0 1 18 8a3.5 3.5 0 1 1 .5 7H6zm2 2-2 4m7-4-2 4m7-4-2 4"
+              /></svg
+            ><span id="weatherName">Conditions</span>
+          </button>
+        </div>
+      </section>
+      <div id="carlabel">
+        <strong>R4 &nbsp; // &nbsp; EVO</strong
+        ><span>AWD &nbsp; • &nbsp; 6-SPEED &nbsp; • &nbsp; 1,240 KG</span>
+      </div>
+      <footer>
+        <div id="cards"></div>
+        <div id="go">
+          <small id="best"></small><button class="primary" id="play">Start stage <span>→</span></button>
+        </div>
+      </footer>
+    </div>
+    <div id="hud" hidden>
+      <div id="ride" hidden>
+        <button id="prevDriver" aria-label="Previous driver" title="Previous driver (←)">←</button>
+        <div aria-live="polite"><small id="rideSeat">Co-driver</small><b id="rideName"></b></div>
+        <button id="nextDriver" aria-label="Next driver" title="Next driver (→)">→</button>
+        <button id="rideCamera" aria-label="Switch camera"></button>
+      </div>
+      <div id="proximity"></div>
+      <div id="notes"></div>
+      <div id="raceinfo"></div>
+      <div id="count"></div>
+      <div id="notice"></div>
+      <div id="damageWarning"></div>
+      <div id="instruments"></div>
+    </div>
+    <div id="overlay" hidden><article id="panel"></article></div>
+    <div id="toast" hidden></div>
+    <div id="loading">
+      <div class="brand"><b></b>STAGE<i>12</i></div>
+      <span>PREPARING STAGE</span>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

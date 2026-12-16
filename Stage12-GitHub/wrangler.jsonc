@@ -1,0 +1,9 @@
+{
+  "name": "stage12-rooms",
+  "main": ".artifacts/room.mjs",
+  "compatibility_date": "2025-10-01",
+  "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "RaceRoom" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RaceRoom"] }],
+  "rules": [{ "type": "CompiledWasm", "globs": ["**/*.wasm"], "fallthrough": true }],
+  "workers_dev": true,
+}

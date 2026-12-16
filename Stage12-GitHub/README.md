@@ -1,0 +1,122 @@
+# Stage 12
+
+A browser rally game for desktop and laptop. Drive three point-to-point stages by day or night, solo or in a room with up to 12 drivers and 12 co-drivers. Private races use a shared Cloudflare room. Solo play runs entirely in your browser.
+
+[Stage selector](previews/Menu.png) · [Forest run](previews/Forest.png) · [Cockpit in the rain](previews/Cockpit.png) · [Crash countdown](previews/Recovery.png) · [After respawning](previews/AfterRecovery.png) · [Private race](previews/Race.png) · [Host controls](previews/Lobby.png) · [Co-driver lobby](previews/CoDriverLobby.png) · [Passenger view](previews/CoDriver.png)
+
+## Play on this Mac
+
+Double-click **Play.command**. Keep the terminal window open while playing. If you already have the game running, open [Stage 12 locally](http://127.0.0.1:5173/). An invitation using 127.0.0.1 only works on your own computer. Use the public Vercel address when playing over the internet.
+
+On another machine install Node.js 22.14 or later. The tested local version is Node 22.24. In the project directory, run `npm ci` once. Run `npm run rooms` and `npm run dev` in separate terminals for local multiplayer. The Vite default port is 5173 and the room service uses 8787.
+
+## Put it online
+
+You need one Cloudflare account for the rooms and one Vercel project for the game. Your friends can play without signing up.
+
+1. Open a terminal in the extracted Stage12 folder. Run the following commands. On this Mac, run `export PATH="$HOME/.local/stage12-node/bin:$PATH"` first if npm is unavailable.
+
+   ```sh
+   npm ci
+   npx wrangler login
+   npm run deploy:rooms
+   ```
+
+   Sign in to Cloudflare in the browser. Set up a workers.dev subdomain if prompted. Save the Worker address that Wrangler prints. Opening its `/health` path in a browser should show “Stage 12 rooms online”.
+
+2. Put the project source in a Git repository. Import that repository at [Vercel New Project](https://vercel.com/new). If Stage12 is inside a larger repository, choose **Stage12** as the root. Select **Vite**, use **npm run build** and publish **dist**.
+3. In Vercel's build environment set `VITE_ROOMS_URL` to your Worker base address, such as `https://stage12-rooms.YOUR-SUBDOMAIN.workers.dev`. Do not append /health or /room. This address is public. Keep all account credentials outside the project. Vite reads the address at build time, so redeploy after changing it.
+4. Deploy. Open the production URL, choose **Multiplayer → Create room**, and copy the invite. Another player can use the link or enter the six-character code. Drivers join before the start. Co-drivers can also join during the countdown or on a live stage. Use an incognito window to verify that the production site opens for friends without a Vercel login.
+5. Optional after testing, set the Worker variable `ALLOWED_ORIGIN` to the exact HTTPS origin of your game, with no trailing slash. This restricts connections from other browser origins and will also exclude preview URLs. Leave it unset for localhost tests.
+
+Keep the browser and Worker revisions matched. Redeploy both after physics or protocol changes. Check [Cloudflare's Durable Objects limits](https://developers.cloudflare.com/durable-objects/platform/pricing/) before long sessions. A full room sends up to 240 input messages per second. Free-tier capacity is shared across rooms. No paid services are enabled by the code.
+
+## Racing and riding along
+
+Open **Multiplayer**, create a room and copy the invite link. You can start with two people as long as at least one is driving. The host can ride along, too.
+
+- **Player collisions** defaults to on for Live Race. Switch it off to pass through other cars. Grid positions, the finish order, scenery impacts, damage and recovery penalties stay in effect. Time Attack always uses ghosts.
+- **Camera lock** defaults to Free choice. The host can pick **Cockpit only** or **Chase only** in either mode before starting. The lock applies to drivers and spectators for the round. Both options leave your solo camera choice intact.
+- **Join as → Co-driver · Spectate** lets you follow a car even on a full grid. If you try joining as a driver after the start, the game keeps your code and suggests the co-driver seat when available. You can also change **Your seat** in the lobby and choose a driver under **Ride with**. Co-drivers get a live view, engine audio, stage times and pace notes. They have no car, driving controls or leaderboard entry. Use a separate voice call if you want to read the notes to a friend.
+- Switch cars with **← / →**, **A / D**, the controller D-pad or the on-screen arrows. In unlocked rooms press **C**, **Y** or the camera button to switch between the passenger seat and chase view. A cockpit lock puts co-drivers in the passenger seat. A chase lock keeps them behind the car.
+- After you finish a Live Race you can follow the drivers still on stage. When a driver leaves, the view moves to a remaining driver. If every driver leaves, the room returns to the lobby. In Time Attack you can stay with a driver through retries.
+
+## Conditions and route choice
+
+Select **Conditions** beside Day and Night for a solo stage. In multiplayer, the host sets the same three sliders in the lobby before starting a round. All drivers see the selected values. A rematch returns the group to the lobby.
+
+| Setting | Range | Effect |
+| --- | --- | --- |
+| Rain | 0–100% | Less traction, longer braking, reduced visibility, tyre spray and automatic cockpit wipers. The city tunnel provides shelter. |
+| Tyre grip | 70–120% | Scales the traction available to each wheel after surface and rain effects. |
+| Damage | 50–150% | Scales impact damage to panels, lights, engine, tyres and suspension. Very hard crashes trigger a checkpoint respawn even at the lowest setting. |
+
+The defaults are dry weather, 100% grip and 100% damage. Try **Blackwood Pass** in the dry first. Brake early for the narrow rutted sections. **Midnight District** has faster tarmac and a tunnel. **Pacific Run** changes from tarmac to sand twice. The roads have crowned straights, off-camber corners, short wider passing sections and tight hairpins.
+
+## Driving
+
+| Action | Keyboard | Standard controller |
+| --- | --- | --- |
+| Throttle | W or ↑ | Right trigger |
+| Brake, then reverse | S or ↓ | Left trigger |
+| Steer | A / D or ← / → | Left stick |
+| Handbrake | Space | A |
+| Shift up or down | E / Q | RB / LB |
+| Chase view or cockpit | C | Y |
+| Restart run or recover in live race | R | X |
+| Lights | L | D-pad up |
+| Menu | Escape | Start |
+
+Manual is the default. Shift near the red zone or enable **Automatic gearbox** in Settings. Keyboard controls are remappable. Settings also include controller dead zone, vibration, co-driver voice and the personal ghost. Voice and vibration depend on your browser and device.
+
+- **Solo** lets you chase gold, silver and bronze times. Each stage, day or night, and combination of conditions has its own personal best and ghost in this browser’s IndexedDB. Records from older course layouts stay separate. Clearing site data erases them.
+- **Live Race** starts two abreast. Only the first few metres have extra grid space. With collisions on, the server resolves contact and damage. Opponents can block a line or push a car off course. Brake before a tight bend, drive around a mistake or leave room to get alongside. Press R or X for an immediate on-road recovery with a five-second penalty. After finishing you can watch the remaining drivers until results. The race closes 90 seconds after the first finish or after six minutes.
+- **Time Attack** gives the room twelve minutes for unlimited retries. Rivals are ghosts. Only complete runs before the session ends count. The room keeps your quickest run, and personal bests persist locally.
+- Turn grades run from **1** for the tightest turns to **6** for the fastest. Distances are metres. Amber side arrows mean another car is alongside. The split gates must be crossed in order. The wrong-way warning leaves you in control.
+- Use **Garage** to change your name, race number and paint. Drag the scenery beside the garage panel to orbit the car. Duplicate numbers are reassigned for that room.
+
+An online menu never freezes the other drivers. Disconnecting removes you from the current run. A departing host hands control to another player. A room ends when everyone leaves. Rooms are for groups of friends and have no account service or persistent online ranking.
+
+## Crashes and recovery
+
+- **Critical damage or overheating** shows the wreck for two seconds while the clock runs. A repaired car respawns at the last split you crossed, or at the start if you have not reached a split. Your elapsed time and existing penalties stay intact. You lose the distance back to the checkpoint without an extra time penalty.
+- **Spinning or facing backwards** never resets the car on its own. If you leave the run-off area or miss a split, a four-second countdown gives you time to get back. Returning to the course in time cancels recovery. Otherwise you return to the road with existing damage and a five-second penalty.
+- **With collisions on**, a respawning or recovered car passes through other cars for three seconds and until it has space. Collision damage alone cannot eliminate you. The session deadline still applies.
+
+In the [crash test](previews/Recovery.png) the driver already had a five-second penalty. The [onboard view](previews/AfterRecovery.png) shows the same penalty after the repaired car pulls away. The [two-car test](previews/Impact.png) shows a separate offset impact.
+
+## Technical notes
+
+The game uses Three.js, Rapier and Web Audio. The car is an original procedural mesh with separate wheels, brake lamps, suspension and cockpit. The terrain and four tire contacts use the same height field. Rapier handles planar impacts. Wheel travel, slip, weight transfer, hill forces and airborne motion are simulated separately. Each tyre has a grip budget shared by braking, driving and cornering. The six impact zones deform the mesh at the point of contact. Damage can buckle the bonnet, break glass, bend wheels, puncture tyres or trigger a checkpoint respawn. This is a simplified model of deformation. Full soft-body dynamics and rollovers are outside the simulation.
+
+Balanced targets 60 FPS. Performance lowers resolution and disables dynamic sunlight shadows. Ultra increases resolution and draw distance, enables night shadows and adds bloom on WebGPU. Use Balanced for the first race on a laptop. If necessary, append `?webgl` to the game URL to force WebGL 2. Blender Cycles baked the roadside ambient light and tree textures. The car uses six stage-specific reflection maps. The centre mirror renders a live rear view. Runtime headlights, lighting and shadows use rasterization. Acoustic rays against solid scenery adjust spatial engine filtering and echoes. These effects are approximations of light and sound propagation.
+
+## Rebuilding optional assets
+
+All runtime assets are included. Vercel builds and normal play require no Blender installation. The five original rock meshes are in [tools/stones.blend](tools/stones.blend). To rebuild the meshes and their ambient shading on this Mac, run the following in the project directory.
+
+```sh
+export PATH="$HOME/Applications/Blender.app/Contents/MacOS:$PATH"
+Blender --background --factory-startup --python-exit-code 1 --python tools/rock_bake.py
+```
+
+The script writes the game mesh data to `src/stone.json` and a fresh Blender scene to `.artifacts/stones.blend`. The vehicle, cockpit and stages are built in TypeScript.
+
+With Python 3, Pillow, curl and Blender 5 installed, run `python3 tools/assets.py`, then `sh tools/run-bake.sh` with the Blender executable on PATH. That downloads about 1 GB of CC0 source data into the ignored .assets folder. See [credits](public/credits/assets.txt).
+
+## Checks
+
+Run `npm test`, `npm run build` and `npm run check:rooms` for the physics, room logic, frontend build and Worker packaging. The Worker check is a dry run.
+
+For browser tests install the headless Chromium package with `npx playwright-core install chromium --only-shell`. Start both local services as described above. The tests use the Mac’s Metal backend. Run the rendering commands separately so screenshot generation cannot reload another test page.
+
+- `npm run test:rooms` checks 2, 6 and 12 drivers, up to 12 simultaneous co-drivers, capacity limits, live joins, host permissions and shared settings.
+- `npm run test:online` drives two browser sessions in one private race.
+- `npm run test:copilot` checks driver selection, both camera locks, contact settings, live joins, switching drivers and watching a retry in three browser sessions.
+- `npm run test:browser` checks the menus, stages, cockpit, arrows, Ultra rain and resetting conditions. Set GPU=1 to allow WebGPU.
+- `npm run test:timing` checks mixed keyboard and simulated controller input, runs simulated drives and reloads six ghost recordings in a temporary browser profile.
+- `npm run test:render -- --gpu` measures frame pacing at 1920 × 1080 in staged views including a twelve-car grid with rain. This measures rendering with stationary cars. Real races also involve physics, network timing and browser overhead.
+- `node tests/recovery.mjs` runs an impact in Ultra and verifies the return to checkpoint three in cockpit view.
+- `node tests/inspection.mjs --gpu` captures lighting, rain, the cockpit and crash deformation. The impact preview uses a controlled two-car collision.
+- `node tools/probes.mjs` rebuilds the six day and night reflection maps from the course meshes.
+- `node tests/render.mjs` regenerates the three selection thumbnails from the game and saves six views in .artifacts.

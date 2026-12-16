@@ -1,0 +1,26 @@
+STAGE 12
+
+The rally car, stages, buildings, cockpit, foliage geometry, sound synthesis, HUD
+and course art are original. Car numbers and paint schemes are fictional.
+
+Poly Haven provides CC0 source assets under https://polyhaven.com/license
+The game packages compressed runtime textures and derived billboard renders.
+
+Road, gravel, beach, forest and cliff materials
+https://polyhaven.com/a/worn_asphalt
+https://polyhaven.com/a/gravelly_sand
+https://polyhaven.com/a/coast_sand_03
+https://polyhaven.com/a/forrest_ground_01
+https://polyhaven.com/a/rocky_terrain_02
+
+Tree models used for distant foliage and environment lighting
+https://polyhaven.com/a/pine_tree_01
+https://polyhaven.com/a/tree_small_02
+https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky
+
+Runtime libraries and fonts
+Three.js · MIT · three.txt
+Rapier · Apache 2.0 · rapier.txt
+Barlow and Barlow Condensed · SIL Open Font License · barlow.txt and barlow-condensed.txt
+
+Spoken calls use the browser speech synthesizer and available system voices.
