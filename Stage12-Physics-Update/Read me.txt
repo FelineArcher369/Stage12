@@ -1,0 +1,22 @@
+STAGE 12   /   PHYSICS UPDATE
+
+To play locally, open http://127.0.0.1:5173/ while the game is running, or use Play.command in Stage12.
+
+To update the public game, finish any active races first. Deploy both parts in the same session. Solo works while the room service is being updated.
+
+1. Open https://github.com/FelineArcher369/Stage12/upload/main
+   Drag only the Stage12-GitHub folder from here onto that page. Keep the folder intact.
+   Check that the list includes Stage12-GitHub/src/powertrain.ts, Stage12-GitHub/src/vehicle.ts and Stage12-GitHub/server/room.ts. Commit to main, or merge the branch into main.
+
+2. Wait for the Vercel deployment to say Ready. Keep the existing Vite and VITE_ROOMS_URL settings.
+
+3. Double-click Deploy Rooms.command here on this Mac to publish the matching Cloudflare Worker. This uses the adjacent Stage12 source folder. Leave it in place. If a Cloudflare sign-in is needed, open Terminal and run
+
+   cd ~/Desktop/Code/Stage12
+   export PATH="$HOME/.local/stage12-node/bin:$PATH"
+   npx wrangler login
+   npm run deploy:rooms -- --keep-vars
+
+4. Everyone should refresh the game. Try a private room with one driver and one co-driver.
+
+Old personal bests stay saved separately. The new handling starts a new set of times. Audio assets, mix and settings are unchanged.
