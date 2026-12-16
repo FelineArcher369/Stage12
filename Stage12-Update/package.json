@@ -1,0 +1,44 @@
+{
+  "name": "stage12",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.14"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "node tools/pack.mjs test && node .artifacts/drive.mjs",
+    "rooms": "node tools/pack.mjs rooms && wrangler dev --port 8787",
+    "deploy:rooms": "node tools/pack.mjs rooms && wrangler deploy",
+    "test:rooms": "node tests/rooms.mjs",
+    "test:browser": "node tests/browser.mjs",
+    "test:online": "node tests/online.mjs",
+    "test:copilot": "node tests/copilot.mjs",
+    "test:timing": "node tests/timing.mjs",
+    "test:performance": "node tests/performance.mjs",
+    "test:render": "node tests/render.mjs --bench",
+    "check:rooms": "node tools/pack.mjs rooms && wrangler deploy --dry-run"
+  },
+  "dependencies": {
+    "@dimforge/rapier3d": "0.19.3",
+    "@fontsource/barlow": "5.2.8",
+    "@fontsource/barlow-condensed": "5.2.8",
+    "three": "0.180.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20251001.0",
+    "@types/node": "^22.15.0",
+    "@types/three": "^0.180.0",
+    "esbuild": "^0.27.7",
+    "playwright-core": "^1.55.0",
+    "prettier": "^3.6.2",
+    "typescript": "^5.8.3",
+    "vite": "^7.1.0",
+    "vite-plugin-wasm": "^3.5.0",
+    "wrangler": "^4.48.0",
+    "ws": "^8.18.0"
+  }
+}
