@@ -102,9 +102,20 @@ The room simulates all contacts and decides times, damage and results. Each brow
 
 ### Lighting and sound
 
-Blender Cycles baked the roadside ambient light and tree textures. The car uses six stage-specific reflection maps. The centre mirror renders a live rear view. Runtime headlights, lighting and shadows use rasterization. Acoustic rays against solid scenery adjust spatial engine filtering and echoes. These effects are approximations of light and sound propagation.
+Blender Cycles baked the roadside ambient light and tree textures. The car uses six stage-specific reflection maps. The centre mirror renders a live rear view. Runtime headlights, lighting and shadows use rasterization. The engine blends recordings of exhaust pulses with an under-bonnet recording. Pitch follows the simulation's RPM. Load, gear changes, throttle lift, road surface, tyre slip and impacts affect the mix. Co-drivers hear the selected car and the six closest rivals are prioritised on a busy grid.
+
+Open **Settings → Audio** before starting or press **Esc → Settings** during a race. The preferences are saved per browser.
+
+- **Master volume** controls the mix. **Engine volume** adjusts your car and the other engines.
+- **Ambient sounds** switches off the field recordings of city traffic, birds, insects, surf and rain on the car. The separate volume slider remembers your setting. Tyre and wind noise from driving remain audible.
+- **Sound tracing** samples both sides of the car with six rays and tests the path to each nearby engine. Walls, buildings and rocks affect the direction, delay and strength of the reflections. Tunnels have a stronger stereo tail. The traced paths are horizontal and the late reverberation is simulated. You can disable tracing while keeping stereo positioning.
+- **Co-driver calls** uses the browser's speech synthesiser. Muting master volume also silences calls.
+
+Audio is served with the game. Only the current stage and weather recordings load, and the sound system uses existing multiplayer data.
 
 ## Rebuilding optional assets
+
+The optional `python3 tools/audio.py` script rebuilds the game audio from the [CC0 recordings](public/credits/assets.txt). It uses curl, NumPy, SciPy, SoundFile and imageio-ffmpeg. Downloaded sources stay in the ignored .artifacts directory. The output in src/audio is ready to deploy.
 
 All runtime assets are included. Vercel builds and normal play require no Blender installation. The five original rock meshes are in [tools/stones.blend](tools/stones.blend). To rebuild the meshes and their ambient shading on this Mac, run the following in the project directory.
 
@@ -129,6 +140,7 @@ For browser tests install the headless Chromium package with `npx playwright-cor
 - `npm run test:browser` checks the menus, stages, cockpit, arrows, Ultra rain and resetting conditions. Set `GPU=1` to exercise WebGPU when available.
 - `npm run test:timing` checks mixed keyboard and simulated controller input, runs simulated drives and reloads six ghost recordings in a temporary browser profile.
 - `npm run test:stream` uses two browser sessions to check a co-driver invite, an interrupted feed, automatic and manual reconnection, a mirror rendering error and a dropped animation frame. The test intentionally raises a simulated exception.
+- `npm run test:audio` checks saved mix settings, actual Web Audio output, muting, rain, each stage, directional reflections and the maximum number of traced competitors.
 - `npm run test:chase` measures how far the centre of the car moves on screen in a 120 Hz camera simulation with uneven ticks, rough gravel and off-road driving.
 - `npm run test:performance` measures a joining driver in a local 12-car race at 1920 × 1080. One Chromium session renders the race while the other drivers send throttle inputs over WebSockets. Set `DRIVERS=4` for a smaller grid, `HOST_DRIVER=1` to drive from the host seat, or `DELAY=120 SLOW_CPU=3` to add round-trip delay, jitter and CPU throttling. Use `IMPACT=1` to measure the pileup at the first turn. The straight-line camera and car errors measure the 95th percentile speed difference in m/s. Results depend on hardware, browser, driver position and collision timing.
 - `npm run test:render -- --gpu` measures frame pacing at 1920 × 1080 in staged views including a twelve-car grid with rain. This measures rendering with stationary cars. Real races also involve physics, network timing and browser overhead.

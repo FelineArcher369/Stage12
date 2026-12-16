@@ -1,4 +1,5 @@
 import { Shower } from './rain'
+import type { Facade } from './audio/space'
 import { rocks, fern } from './verge'
 import { coastalVillage } from './coastal'
 import { landscape, ground } from './land'
@@ -194,6 +195,7 @@ function ribbon(
   root.add(o)
 }
 export class Scenery {
+  facades: Facade[] = []
   root = new T.Group()
   chunks: { s: number; g: T.Group }[] = []
   foam?: T.Texture
@@ -667,7 +669,18 @@ export class Scenery {
                 d = side(14 + rnd() * 4)
               stamp(unit, towers[Math.floor(rnd() * 4)], p, d, h / 2 - 2, [16, h + 4, 16 + rnd() * 4])
               stamp(unit, black, p, d, h, [12, 1.33, 14])
-              stamp(unit, shop!, p, d, 1.94, [17.9, 4.1, 17.94])
+              const frontage = 17.9,
+                depth = 17.94
+              stamp(unit, shop!, p, d, 1.94, [frontage, 4.1, depth])
+              const front = offset(p, d - (k * frontage) / 2)
+              this.facades.push({
+                s,
+                x: front.x,
+                z: front.z,
+                nx: Math.cos(p.a),
+                nz: Math.sin(p.a),
+                half: depth / 2,
+              })
               stamp(unit, black, p, d, 4.04, [18.12, 0.35, 18.1])
               stamp(unit, concrete, p, d, 0.11, [18.36, 0.32, 18.4])
               stamp(unit, metal, p, d, 3.41, [19, 0.19, 18.32])

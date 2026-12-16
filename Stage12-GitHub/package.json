@@ -18,6 +18,7 @@
     "test:online": "node tests/online.mjs",
     "test:copilot": "node tests/copilot.mjs",
     "test:timing": "node tests/timing.mjs",
+    "test:audio": "node tests/audio.mjs",
     "test:chase": "node tests/chase.mjs",
     "test:stream": "node tests/stream.mjs",
     "test:performance": "node tests/performance.mjs",

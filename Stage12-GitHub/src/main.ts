@@ -26,6 +26,10 @@ const config = {
   adaptive: true,
   voice: true,
   volume: 0.42,
+  engineVolume: 0.86,
+  ambience: true,
+  ambientVolume: 0.65,
+  soundTracing: true,
   automatic: false,
   dead: 0.12,
   vibration: true,
@@ -369,32 +373,49 @@ function audio() {
   }
 }
 function settings() {
-  const options = ['adaptive', 'voice', 'automatic', 'vibration', 'ghost'] as const
+  const toggles = {
+    adaptive: 'Adaptive resolution in multiplayer',
+    voice: 'Co-driver calls',
+    ambience: 'Ambient sounds',
+    soundTracing: 'Sound tracing',
+    automatic: 'Automatic gearbox',
+    vibration: 'Controller vibration',
+    ghost: 'Personal ghost',
+  }
+  const toggle = (k: keyof typeof toggles) =>
+    row(toggles[k], '<input id="' + k + '" type="checkbox" ' + (config[k] ? 'checked' : '') + '>')
+  const levels = ['volume', 'engineVolume', 'ambientVolume', 'dead'] as const
+  const slider = (k: (typeof levels)[number], name: string, min = 0, max = 1) =>
+    row(
+      name,
+      '<span class="slider"><input type="range" min="' +
+        min +
+        '" max="' +
+        max +
+        '" step=".01" id="' +
+        k +
+        '" value="' +
+        config[k] +
+        '"><output>' +
+        Math.round(100 * config[k]) +
+        '%</output></span>',
+    )
   panel(
     '<small>Stage 12</small><h2>Settings</h2>' +
       row('Graphics', select('quality', ['Performance', 'Balanced', 'Ultra'], config.quality)) +
-      row(
-        'Master volume',
-        '<input type="range" min="0" max="1" step=".01" id="volume" value="' + config.volume + '">',
-      ) +
-      row(
-        'Controller dead zone',
-        '<input type="range" min=".02" max=".38" step=".01" id="dead" value="' + config.dead + '">',
-      ) +
-      options
-        .map((k, i) =>
-          row(
-            [
-              'Adaptive resolution in multiplayer',
-              'Co-driver calls',
-              'Automatic gearbox',
-              'Controller vibration',
-              'Personal ghost',
-            ][i],
-            '<input id="' + k + '" type="checkbox" ' + (config[k] ? 'checked' : '') + '>',
-          ),
-        )
-        .join('') +
+      toggle('adaptive') +
+      '<h3>Audio</h3>' +
+      slider('volume', 'Master volume') +
+      slider('engineVolume', 'Engine volume') +
+      toggle('ambience') +
+      slider('ambientVolume', 'Ambient volume') +
+      toggle('soundTracing') +
+      toggle('voice') +
+      '<h3>Driving</h3>' +
+      slider('dead', 'Controller dead zone', 0.02, 0.38) +
+      toggle('automatic') +
+      toggle('vibration') +
+      toggle('ghost') +
       '<h3>Controls</h3><small>WASD or arrow keys &nbsp; / &nbsp; Controller</small>' +
       Object.keys(keys)
         .map((k, i) =>
@@ -425,14 +446,18 @@ function settings() {
     )
       toast('Ultra enabled. Reopen the game for WebGPU bloom.')
   }
-  for (const k of ['volume', 'dead'] as const)
+  const ambientLevel = el('ambientVolume') as HTMLInputElement
+  ambientLevel.disabled = !config.ambience
+  for (const k of levels)
     el(k).oninput = () => {
       config[k] = Number(value(k))
+      el(k).nextElementSibling!.textContent = Math.round(config[k] * 100) + '%'
       save()
     }
-  for (const k of options)
+  for (const k of Object.keys(toggles) as (keyof typeof toggles)[])
     el(k).onchange = () => {
       config[k] = (el(k) as HTMLInputElement).checked
+      if (k === 'ambience') ambientLevel.disabled = !config.ambience
       save()
     }
   bind('done', () => {
@@ -1237,6 +1262,7 @@ function spectate(delta: number, t: number) {
   const candidates = choices()
   const driver = candidates.find((p) => p.id === followID) ?? candidates[0]
   if (!driver) {
+    motor?.quiet()
     el('notice').textContent = 'Waiting for live driver data…'
     return
   }
@@ -1281,8 +1307,9 @@ function spectate(delta: number, t: number) {
   if (!paused && spectatorAudio) {
     try {
       if (v.status === 'running') {
-        if (room.phase === 'active' && config.voice && next && !v.respawnTicks) motor?.say(next)
-        motor?.update(v, sim, config.volume, camera.first, remote, driver.id)
+        if (room.phase === 'active' && config.voice && next && !v.respawnTicks)
+          motor?.say(next, config.volume)
+        motor?.update(v, sim, config, camera.first, remote, view.scenery, driver.id)
       } else motor?.quiet()
     } catch (error) {
       spectatorAudio = false
@@ -1375,11 +1402,20 @@ function run(delta: number, t: number) {
   } else if (view.others.has('pb')) view.others.get('pb')!.root.visible = false
   const next = hud(v, course, standings(myID), sim.contact)
   const camera = perspective(false)
-  if (!finished && !paused) {
-    if (active && config.voice && next && !v.respawnTicks) motor?.say(next)
+  if (!finished && !paused && !waiting) {
+    if (active && config.voice && next && !v.respawnTicks) motor?.say(next, config.volume)
     if (config.vibration && v.hit > hit) control.rumble()
     hit = v.hit
-    motor?.update(v, sim, config.volume, camera.first, remote)
+    motor?.update(
+      v,
+      sim,
+      config,
+      camera.first,
+      remote,
+      view.scenery,
+      undefined,
+      active ? (v.gear < 0 ? u.brake : u.throttle) : 0,
+    )
   }
   if (own.gate > gate) {
     gate = own.gate
