@@ -3,8 +3,9 @@ import * as T from 'three/webgpu'
 import { pass } from 'three/tsl'
 import { bloom } from 'three/addons/tsl/display/BloomNode.js'
 import { Car, paintTexture } from './car'
+import { RaceResolution } from './resolution'
 import { Scenery, loadSurfaces } from './scenery'
-import { Course, clamp, surface, type Profile } from './course'
+import { Course, clamp, mix, surface, type Profile } from './course'
 import { initial, settle, type State } from './sim'
 const V = T.Vector3
 function dispose(root: T.Object3D) {
@@ -48,8 +49,17 @@ export class View {
   particle = 0
   rotation = 1.2
   drag = false
-  constructor(canvas: HTMLCanvasElement) {
-    const gl = !navigator.gpu || new URLSearchParams(location.search).has('webgl')
+  private resolution = new RaceResolution()
+  private mirrorEnabled = true
+  private chaseYaw = 0
+  private chaseGrade = 0
+  private chaseSteer = 0
+  private chaseSpeed = 0
+  private chaseRoll = 0
+  private chaseHeight = 0
+  constructor(canvas: HTMLCanvasElement, preferGL = false) {
+    const query = new URLSearchParams(location.search)
+    const gl = !navigator.gpu || query.has('webgl') || (preferGL && !query.has('webgpu'))
     this.renderer = gl
       ? new WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' })
       : new T.WebGPURenderer({ canvas, antialias: true })
@@ -65,6 +75,11 @@ export class View {
     if (this.renderer instanceof T.WebGPURenderer) await this.renderer.init()
     this.resize()
   }
+  adapt(delta: number, racing: boolean) {
+    if (document.hidden) return
+    const scale = this.resolution.scale
+    if (this.resolution.sample(delta, racing) !== scale) this.resize()
+  }
   resize() {
     this.camera.aspect = innerWidth / innerHeight
     this.camera.updateProjectionMatrix()
@@ -73,7 +88,7 @@ export class View {
         devicePixelRatio,
         [0.78, 1, 1.5][this.quality],
         Math.sqrt([1080000, 2130000, 3780000][this.quality] / innerWidth / innerHeight),
-      ),
+      ) * this.resolution.scale,
     )
     this.renderer.setSize(innerWidth, innerHeight, false)
   }
@@ -126,6 +141,7 @@ export class View {
     this.setQuality(this.quality)
   }
   setQuality(value: number) {
+    this.resolution.sample(0, false)
     this.quality = value
     this.resize()
     this.releaseTargets?.()
@@ -175,6 +191,7 @@ export class View {
           o.material.transparent = true
           o.material.opacity = 0.26
           o.material.depthWrite = false
+          o.material.forceSinglePass = true
           o.castShadow = false
         }
       })
@@ -268,6 +285,44 @@ export class View {
         }
     }
   }
+  // Position the camera and its aim around the same interpolated car pose.
+  // Damping world-space positions independently makes the car surge in the
+  // frame as the time between renders varies. Only damp the rig's angles,
+  // speed and clearance, keeping the road horizon separate from suspension.
+  private chase(v: State, dt: number, look: T.Vector3) {
+    const course = this.scenery.course
+    const approach = (rate: number) => (this.free ? 1 : 1 - Math.exp(-dt * rate))
+    const turn = v.a - this.chaseYaw
+    this.chaseYaw += Math.atan2(Math.sin(turn), Math.cos(turn)) * approach(13)
+    const sin = Math.sin(this.chaseYaw),
+      cos = Math.cos(this.chaseYaw)
+    const road = course.at(v.s)
+    const slope = (course.at(v.s + 6).y - course.at(v.s - 6).y) / 12
+    this.chaseGrade = mix(this.chaseGrade, slope * Math.cos(this.chaseYaw - road.a), approach(10))
+    this.chaseSpeed = mix(this.chaseSpeed, v.speed, approach(7))
+    this.chaseSteer = mix(this.chaseSteer, clamp(v.steer, -0.42, 0.42), approach(8))
+    this.chaseRoll = mix(this.chaseRoll, clamp(v.bank, -0.22, 0.22) * 0.14, approach(7))
+    const distance = 6.78 + 0.018 * this.chaseSpeed
+    const x = v.x - sin * distance,
+      z = v.z + cos * distance
+    const behind = course.project(x, z, v.s)
+    const clearance = course.height(behind.s, behind.side) + 1.15 - v.y
+    // Lift above an uphill verge instead of pulling the camera through the
+    // spoiler when the driver slides or cuts a tight corner.
+    const height = 2.79 + 0.004 * this.chaseSpeed - distance * this.chaseGrade
+    this.chaseHeight = Math.max(
+      clearance - 0.3,
+      mix(this.chaseHeight, Math.max(height, clearance), approach(12)),
+    )
+    this.camera.position.set(x, v.y + this.chaseHeight, z)
+    const lead = 0.68 * this.chaseSteer
+    look.set(
+      v.x + 4.84 * sin + lead * cos,
+      v.y + 0.05 + 4.84 * this.chaseGrade,
+      v.z - 4.84 * cos + lead * sin,
+    )
+    return 57 + Math.min(12, this.chaseSpeed * 0.249)
+  }
   draw(
     v: State,
     dt: number,
@@ -344,25 +399,25 @@ export class View {
         )
         look.copy(local((passenger ? -0.65 : 0.65) + 0.52 * v.steer, -0.31, -9))
         fov = 79
-        if (this.frame % 3 === 0) {
+        if (this.mirrorEnabled && this.frame % 3 === 0) {
           this.rear.position.copy(local(0, 1.53, 2.28))
           this.rear.lookAt(local(0, 0.83, 19))
-          this.renderer.setRenderTarget(this.mirror as WebGLRenderTarget)
-          this.renderer.render(this.scene, this.rear)
-          this.renderer.setRenderTarget(null)
+          // Always restore the main canvas, even on a failed mirror pass.
+          try {
+            this.renderer.setRenderTarget(this.mirror as WebGLRenderTarget)
+            this.renderer.render(this.scene, this.rear)
+          } catch (error) {
+            this.mirrorEnabled = false
+            console.warn('Rear-view mirror unavailable', error)
+          } finally {
+            this.renderer.setRenderTarget(null)
+          }
         }
       } else {
-        const target = local(0, 2.79 + v.speed * 0.004, 6.78 - 0.016 * v.speed)
-        const course = this.scenery.course,
-          q = course.project(target.x, target.z, v.s)
-        if (Math.abs(q.side) > q.w + 0.25)
-          target.lerp(local(0, 2.28, 0), clamp((Math.abs(q.side) - q.w) / 4, 0, 1))
-        target.y = Math.max(q.y + 1.1, target.y)
-        camera.position.lerp(target, this.free ? 1 : 1 - Math.exp(-dt * 22))
-        look.copy(local(v.steer * 1.25, 0.05, -4.84))
-        fov = 57 + Math.min(12, v.speed * 0.249)
+        fov = this.chase(v, dt, look)
       }
-      if (!wreck && v.hit > 0) camera.position.y += Math.sin(v.hit * 143) * v.hit * 0.26
+      // Impact feedback stays brief and cannot accumulate into the next frame.
+      if (!wreck && v.hit > 0) camera.position.y += Math.sin(v.hit * 60) * v.hit * (first ? 0.14 : 0.07)
     }
     this.free = menu
     camera.fov = fov
@@ -371,7 +426,7 @@ export class View {
     document.getElementById('hud')?.classList.toggle('inside', first)
     document.getElementById('hud')?.classList.toggle('passenger', first && passenger)
     if (first) camera.rotateZ(v.roll * 0.65)
-    else if (!menu) camera.rotateZ(v.roll * 0.23)
+    else if (!menu && !cutaway) camera.rotateZ(this.chaseRoll)
     if (this.post) this.post.render()
     else this.renderer.render(this.scene, camera)
   }

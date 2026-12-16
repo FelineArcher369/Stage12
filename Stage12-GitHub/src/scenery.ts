@@ -764,6 +764,13 @@ export class Scenery {
           }
         }),
       )
+      // The terrain and instanced props never move. Only visibility changes
+      // as the car crosses sectors. Keep the dynamic lights and weather live.
+      g.updateMatrixWorld(true)
+      g.traverse((o) => {
+        o.matrixAutoUpdate = false
+        o.matrixWorldAutoUpdate = false
+      })
     }
     scene.add(this.root)
   }

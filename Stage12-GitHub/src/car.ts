@@ -154,17 +154,27 @@ function patch(p: T.Object3D, m: T.Material, rows: XYZ[][]) {
   return add(p, g, m)
 }
 // Consolidate fixed trim by material, keeping suspension, lamps and damage separate.
-function batch(root: T.Group) {
+function batch(root: T.Group, wheelMaterial?: T.Material) {
   const mats = new Map<T.Material, T.BufferGeometry[]>()
   for (const o of [...root.children])
     if (o instanceof T.Mesh) {
       o.updateMatrix()
-      const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone()
+      // Preserve shared vertices. Flattening every triangle here made every
+      // scrape recalculate the same dent up to six times per vertex.
+      const g = o.geometry as T.BufferGeometry
+      if (!g.index) g.setIndex(Array.from({ length: g.attributes.position.count }, (_, i) => i))
       g.applyMatrix4(o.matrix)
-      if (!mats.has(o.material)) mats.set(o.material, [])
-      mats.get(o.material)!.push(g)
+      // One draw per opponent wheel. Bake the rubber, rim and spoke colours
+      // into the vertices so the wheel can still steer, spin and take damage.
+      if (wheelMaterial) {
+        const colors = new Float32Array(g.attributes.position.count * 3)
+        for (let i = 0; i < colors.length; i += 3) o.material.color.toArray(colors, i)
+        g.setAttribute('color', new T.BufferAttribute(colors, 3))
+      }
+      const mat = wheelMaterial ?? o.material
+      if (!mats.has(mat)) mats.set(mat, [])
+      mats.get(mat)!.push(g)
       root.remove(o)
-      o.geometry.dispose()
     }
   mats.forEach((gs, m) => {
     add(root, mergeGeometries(gs), m)
@@ -213,8 +223,13 @@ export class Car {
     // A single swept perimeter. The same stations define the sides, bumper
     // returns and inset lamps, so they share the curvature at the corners.
     const steps = (n: number, f: (t: number) => XYZ) => Array.from({ length: n + 1 }, (_, i) => f(i / n))
-    const grid = (n: number, m: number, f: (u: number, v: number) => XYZ) =>
+    const surfaceGrid = (n: number, m: number, f: (u: number, v: number) => XYZ) =>
       Array.from({ length: n + 1 }, (_, i) => steps(m, (v) => f(i / n, v)))
+    // Keep the same curves and panel boundaries at race distance. The
+    // cockpit and camera car always use the full mesh.
+    const segments = (n: number) => (local || n < 6 ? n : Math.ceil(n * 0.55))
+    const grid = (n: number, m: number, f: (u: number, v: number) => XYZ) =>
+      surfaceGrid(segments(n), segments(m), f)
     const profileAt = (z: number) => {
       const arch = Math.abs(Math.abs(z) - 1.275)
       const w = 0.925 + 0.071 * Math.exp(-((arch / 0.538) ** 4))
@@ -262,15 +277,17 @@ export class Car {
       ]
     }
     const rows: XYZ[][] = []
+    const endSteps = local ? 48 : 32,
+      sideSteps = local ? 184 : 96
     const arc = (k: number) => {
-      for (let i = 0; i <= 48; i++) {
-        const t = Math.sin(Math.PI * (i / 48 - 0.5))
+      for (let i = 0; i <= endSteps; i++) {
+        const t = Math.sin(Math.PI * (i / endSteps - 0.5))
         rows.push(steps(16, (r) => endPoint(k, k * t, r * 16)))
       }
     }
     const flank = (k: number) => {
-      for (let i = 1; i < 184; i++) {
-        const z = k * (edge - (2 * edge * i) / 184)
+      for (let i = 1; i < sideSteps; i++) {
+        const z = k * (edge - (2 * edge * i) / sideSteps)
         rows.push(profileAt(z).map(([w, h]) => [k * w, h, z]))
       }
     }
@@ -485,7 +502,7 @@ export class Car {
       patch(
         car,
         mat,
-        grid(across, down, (u, v) => {
+        surfaceGrid(across, down, (u, v) => {
           const trim = round * (2 * v - 1) ** 8
           return endPoint(k, mix(l, r, mix(trim, 1 - trim, u)), mix(b, a, v), depth)
         }),
@@ -610,20 +627,42 @@ export class Car {
         ]),
       )
       pipe(car, dark, 0.025, [x(0.828), 1.014, -0.743], [x(1.013), 1.075, -0.654])
-      const pod = add(car, new T.SphereGeometry(1, 22, 14), paint, x(1.034), 1.098, -0.652)
+      const pod = add(
+        car,
+        new T.SphereGeometry(1, segments(22), segments(14)),
+        paint,
+        x(1.034),
+        1.098,
+        -0.652,
+      )
       pod.scale.set(0.131, 0.067, 0.105)
-      const mirror = add(car, new T.SphereGeometry(1, 22, 14), dark, x(1.034), 1.098, -0.587)
+      const mirror = add(
+        car,
+        new T.SphereGeometry(1, segments(22), segments(14)),
+        dark,
+        x(1.034),
+        1.098,
+        -0.587,
+      )
       mirror.scale.set(0.116, 0.058, 0.045)
-      const lens = add(car, new T.SphereGeometry(1, 22, 14), alloy, x(1.034), 1.098, -0.561)
+      const lens = add(
+        car,
+        new T.SphereGeometry(1, segments(22), segments(14)),
+        alloy,
+        x(1.034),
+        1.098,
+        -0.561,
+      )
       lens.scale.set(0.103, 0.047, 0.024)
       box(car, dark, [0.043, 0.029, 0.162], [x(0.91), 0.857, 0.285], 0.013)
       box(car, rubber, [0.121, 0.069, 1.65], [x(0.881), 0.206, 0], 0.029)
       for (const k of [-1, 1]) {
         const lip: XYZ[][] = [],
           liner: XYZ[][] = []
-        for (let j = -1; j <= 49; j++) {
-          const a = (Math.PI * clamp(j, 0, 48)) / 48,
-            dy = j === -1 || j === 49 ? -0.131 : 0
+        const archSteps = local ? 48 : 24
+        for (let j = -1; j <= archSteps + 1; j++) {
+          const a = (Math.PI * clamp(j, 0, archSteps)) / archSteps,
+            dy = j === -1 || j === archSteps + 1 ? -0.131 : 0
           const pt = (r: number, d: number): XYZ => [
             x(d - (dy < 0 ? 0.041 : 0.014 * (1 - Math.sin(a)))),
             0.35 + r * Math.sin(a) + dy,
@@ -674,6 +713,13 @@ export class Car {
         pipe(car, rubber, 0.055, [x(0.577), 0.23, 2.151], [x(0.577), 0.23, 2.162])
       }
     }
+    const wheelMaterial = local
+      ? undefined
+      : new T.MeshStandardMaterial({
+          vertexColors: true,
+          roughness: 0.5,
+          metalness: 0.18,
+        })
     for (const z of [-1.275, 1.275])
       for (const side of [-1, 1]) {
         const wheel = new T.Group()
@@ -681,7 +727,7 @@ export class Car {
         this.root.add(wheel)
         this.wheels.push(wheel)
         const ax = (m: T.Material, r: number, len: number, x = 0) =>
-          (add(wheel, new T.CylinderGeometry(r, r, len, local ? 48 : 24), m, x * side).rotation.z =
+          (add(wheel, new T.CylinderGeometry(r, r, len, local ? 48 : 18), m, x * side).rotation.z =
             Math.PI / 2)
         // Rounded shoulder, recessed rim, rotor, split spokes and hub fasteners.
         ax(rubber, 0.342, 0.232)
@@ -694,7 +740,7 @@ export class Car {
         const bead = (r: number, t: number, x: number, m: T.Material) =>
           (add(
             wheel,
-            new T.TorusGeometry(r, t, local ? 9 : 5, local ? 40 : 24),
+            new T.TorusGeometry(r, t, local ? 9 : 4, local ? 40 : 18),
             m,
             x * side,
           ).rotation.y = Math.PI / 2)
@@ -738,7 +784,7 @@ export class Car {
             )
             tread.rotation.set(-a, 0, 0.15 * (i % 2 ? 1 : -1))
           }
-        batch(wheel)
+        batch(wheel, wheelMaterial)
       }
     this.dash = paintTexture(local ? 1024 : 1, local ? 400 : 1, () => {})
     this.trip = paintTexture(local ? 512 : 1, local ? 208 : 1, () => {})
@@ -920,6 +966,7 @@ export class Car {
         if (o instanceof T.Mesh) o.castShadow = o.material === rubber || o.material === this.glass
       }
     car.add(this.body)
+    this.deformation.prepare(this.root)
     const shadow = paintTexture(128, 128, (g) => {
       const r = g.createRadialGradient(64, 64, 34, 64, 64, 64)
       r.addColorStop(0, '#000e')
@@ -927,10 +974,22 @@ export class Car {
       r.addColorStop(1, '#0000')
       g.fillStyle = r
       g.fillRect(0, 0, 128, 128)
+      // Fold the four tyre footprints into the single projected shadow
+      // for opponents, keeping per-wheel suspension shadows for the driver.
+      if (!local)
+        for (const wheel of this.wheels) {
+          const x = 64 + (wheel.position.x * 128) / 3.42
+          const y = 64 + (wheel.position.z * 128) / 6.58
+          const foot = g.createRadialGradient(x, y, 3, x, y, 10)
+          foot.addColorStop(0, '#000d')
+          foot.addColorStop(1, '#0000')
+          g.fillStyle = foot
+          g.fillRect(x - 10, y - 10, 20, 20)
+        }
     })
     const shade = add(
       this.root,
-      new T.PlaneGeometry(3.42, 6.58, 6, 10),
+      new T.PlaneGeometry(3.42, 6.58, local ? 6 : 4, local ? 10 : 4),
       new T.MeshBasicMaterial({ map: shadow, transparent: true, depthWrite: false }),
       0,
       0.038,
@@ -939,19 +998,20 @@ export class Car {
     shade.rotation.x = -Math.PI / 2
     shade.castShadow = false
     this.shade = shade
-    for (const w of this.wheels) {
-      const contact = add(
-        this.root,
-        new T.PlaneGeometry(0.525, 0.793),
-        shade.material,
-        w.position.x,
-        0.017,
-        w.position.z,
-      )
-      contact.rotation.x = -Math.PI / 2
-      contact.castShadow = false
-      this.shadows.push(contact)
-    }
+    if (local)
+      for (const w of this.wheels) {
+        const contact = add(
+          this.root,
+          new T.PlaneGeometry(0.525, 0.793),
+          shade.material,
+          w.position.x,
+          0.017,
+          w.position.z,
+        )
+        contact.rotation.x = -Math.PI / 2
+        contact.castShadow = false
+        this.shadows.push(contact)
+      }
   }
   update(v: State, dt: number, first = false, lights = true) {
     this.root.position.set(v.x, v.y + 0.004, v.z)
@@ -992,13 +1052,16 @@ export class Car {
       }
       const setback = clamp((corners[i] - 0.27) * 0.17 + (bent ? v.axle * 0.059 : 0), 0, 0.24)
       o.position.z = (i < 2 ? -1 : 1) * (1.275 - setback)
-      this.shadows[i].position.z = o.position.z
       const flat = v.tyre > 1 && bent
       o.rotateX(this.spin)
       o.scale.set(1, flat ? 0.82 : 1, flat ? 0.82 : 1)
       o.position.y = 0.346 + v.wheels[i] - (flat ? 0.062 : 0)
-      this.shadows[i].position.y = v.wheels[i] + 0.031
-      this.shadows[i].visible = v.wheels[i] > -0.111
+      const shadow = this.shadows[i]
+      if (shadow) {
+        shadow.position.z = o.position.z
+        shadow.position.y = v.wheels[i] + 0.031
+        shadow.visible = v.wheels[i] > -0.111
+      }
     })
     const rear = Math.max(v.dentRL, v.dentRR)
     this.wing.visible = rear < 0.94

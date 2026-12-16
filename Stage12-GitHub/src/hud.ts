@@ -10,13 +10,24 @@ node('hud').insertAdjacentHTML(
   'afterbegin',
   '<div id="corners"><i></i><i></i><i></i><i></i></div><div id="splits"></div>',
 )
-function gauge(v: State) {
-  const g = dial
-  g.clearRect(0, 0, 540, 540)
-  g.save()
+// Keep the layout and dial markings between frames. Only the hands, numbers
+// and timer change continuously, even with twelve names on the leaderboard.
+const race = node('raceinfo')
+race.innerHTML = '<b></b><em>Progress</em><div><span>Time</span> </div>'
+const progress = race.querySelector('b')!
+const timer = race.querySelector('div')!.lastChild!
+const markup = new Map<string, string>()
+function update(id: string, html: string) {
+  if (markup.get(id) === html) return
+  markup.set(id, html)
+  node(id).innerHTML = html
+}
+const a = (n: number) => (0.798 + n * 0.173) * Math.PI
+function face(redline: boolean) {
+  const canvas = tach.cloneNode() as HTMLCanvasElement
+  const g = canvas.getContext('2d')!
   g.translate(265, 271)
   g.scale(2, 2)
-  const a = (n: number) => (0.798 + n * 0.173) * Math.PI
   function arc(from: number, to: number, r: number, w: number, c: string) {
     g.beginPath()
     g.arc(0, 0, r, a(from), a(to))
@@ -48,7 +59,7 @@ function gauge(v: State) {
   g.closePath()
   g.fillStyle = 'rgba(18,17,21,.71)'
   g.fill()
-  arc(6.7, 8.65, 91, 11, v.rpm > 6900 ? '#ff4a29' : '#824ef4')
+  arc(6.7, 8.65, 91, 11, redline ? '#ff4a29' : '#824ef4')
   g.textAlign = 'center'
   g.textBaseline = 'middle'
   for (let i = 0; i <= 34; i++) {
@@ -66,6 +77,17 @@ function gauge(v: State) {
   g.fillStyle = '#fff9ed'
   g.font = 'italic 700 13px "Barlow Condensed",sans-serif'
   g.fillText('×1000', 0, -36)
+  return canvas
+}
+const faces: HTMLCanvasElement[] = []
+function gauge(v: State) {
+  const g = dial
+  const redline = v.rpm > 6900 ? 1 : 0
+  g.clearRect(0, 0, 540, 540)
+  g.drawImage((faces[redline] ??= face(!!redline)), 0, 0)
+  g.save()
+  g.translate(265, 271)
+  g.scale(2, 2)
   g.save()
   g.rotate(a(v.rpm / 1000))
   g.fillStyle = v.rpm > 7100 ? '#ff5528' : '#c1f645'
@@ -110,17 +132,14 @@ function note(t: Turn, s: number) {
   )
 }
 export function hud(v: State, course: Course, info: string, contact: boolean) {
-  gauge(v)
+  const hud = node('hud')
+  if (!hud.classList.contains('inside')) gauge(v)
   const turns = course.turns.filter((t) => t.end > v.s).slice(0, 2)
-  node('notes').innerHTML = turns.map((t) => note(t, v.s)).join('')
-  const percent = Math.floor(clamp((v.s / course.length) * 100, 0, 100))
-  node('raceinfo').innerHTML =
-    '<b>' +
-    percent +
-    '%</b><em>Progress</em><div><span>Time</span> ' +
-    clock(v.time + v.penalty) +
-    '</div>'
-  node('splits').innerHTML = info
+  update('notes', turns.map((t) => note(t, v.s)).join(''))
+  const percent = Math.floor(clamp((v.s / course.length) * 100, 0, 100)) + '%'
+  if (progress.textContent !== percent) progress.textContent = percent
+  timer.nodeValue = ' ' + clock(v.time + v.penalty)
+  update('splits', info)
   const warnings = [
     v.body > 0.1 ? 'BODY ' + Math.round(Math.min(1, v.body) * 100) + '%' : '',
     v.engine > 0.24 ? 'ENGINE ' + Math.round(v.engine * 100) + '%' : '',
@@ -131,12 +150,9 @@ export function hud(v: State, course: Course, info: string, contact: boolean) {
     v.penalty ? '+' + v.penalty + ' SEC' : '',
     v.immune > 0 && contact ? 'GHOST ' + Math.ceil(v.immune) + 's' : '',
   ].filter(Boolean)
-  node('damageWarning').innerHTML = warnings.length
-    ? '<strong>' + warnings.join(' · ') + '</strong>'
-    : ''
-  const hud = node('hud')
+  update('damageWarning', warnings.length ? '<strong>' + warnings.join(' · ') + '</strong>' : '')
   hud.classList.toggle('impact', v.hit > 0.16)
-  hud.style.setProperty('--rush', String(clamp((v.speed - 13) / 36, 0, 1)))
+  hud.style.setProperty('--rush', String(Math.round(clamp((v.speed - 13) / 36, 0, 1) * 32) / 32))
   const next = turns[0]
   return next && next.start > v.s && next.start - v.s < clamp(v.speed * 4.5, 68, 188) ? next : undefined
 }

@@ -19,7 +19,7 @@ try {
     await p.waitForTimeout(640)
     await p.screenshot({ path: '.artifacts/' + name + '.png', timeout: 45000 })
   }
-  await p.goto((process.env.GAME_URL ?? 'http://127.0.0.1:5173/') + (process.env.GPU ? '' : '?webgl'))
+  await p.goto((process.env.GAME_URL ?? 'http://127.0.0.1:5173/') + (process.env.GPU ? '?webgpu' : ''))
   await p.waitForSelector('#loading', { state: 'hidden' })
   await p.click('#play')
   await p.waitForTimeout(3750)

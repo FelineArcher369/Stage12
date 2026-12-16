@@ -33,12 +33,13 @@ Keep the browser and Worker revisions matched. Redeploy both after physics or pr
 
 ## Racing and riding along
 
-Open **Multiplayer**, create a room and copy the invite link. You can start with two people as long as at least one is driving. The host can ride along, too.
+Open **Multiplayer**, create a room and choose **Driver link** or **Co-driver link**. A co-driver link selects the passenger seat and the driver who sent the link. Guests can confirm their name and click **Join room**. You can start with two people as long as at least one is driving. The host can ride along, too.
 
 - **Player collisions** defaults to on for Live Race. Switch it off to pass through other cars. Grid positions, the finish order, scenery impacts, damage and recovery penalties stay in effect. Time Attack always uses ghosts.
 - **Camera lock** defaults to Free choice. The host can pick **Cockpit only** or **Chase only** in either mode before starting. The lock applies to drivers and spectators for the round. Both options leave your solo camera choice intact.
 - **Join as → Co-driver · Spectate** lets you follow a car even on a full grid. If you try joining as a driver after the start, the game keeps your code and suggests the co-driver seat when available. You can also change **Your seat** in the lobby and choose a driver under **Ride with**. Co-drivers get a live view, engine audio, stage times and pace notes. They have no car, driving controls or leaderboard entry. Use a separate voice call if you want to read the notes to a friend.
 - Switch cars with **← / →**, **A / D**, the controller D-pad or the on-screen arrows. In unlocked rooms press **C**, **Y** or the camera button to switch between the passenger seat and chase view. A cockpit lock puts co-drivers in the passenger seat. A chase lock keeps them behind the car.
+- Live playback follows the timing of incoming car updates. When an active passenger feed stops for more than 2.2 seconds, the game tries to rejoin the room as a co-driver. You can also choose **Escape → Reconnect feed**. Rejoining creates a new spectator connection. If the host was a passenger, host controls can transfer to another person.
 - After you finish a Live Race you can follow the drivers still on stage. When a driver leaves, the view moves to a remaining driver. If every driver leaves, the room returns to the lobby. In Time Attack you can stay with a driver through retries.
 
 ## Conditions and route choice
@@ -89,7 +90,19 @@ In the [crash test](previews/Recovery.png) the driver already had a five-second 
 
 The game uses Three.js, Rapier and Web Audio. The car is an original procedural mesh with separate wheels, brake lamps, suspension and cockpit. The terrain and four tire contacts use the same height field. Rapier handles planar impacts. Wheel travel, slip, weight transfer, hill forces and airborne motion are simulated separately. Each tyre has a grip budget shared by braking, driving and cornering. The six impact zones deform the mesh at the point of contact. Damage can buckle the bonnet, break glass, bend wheels, puncture tyres or trigger a checkpoint respawn. This is a simplified model of deformation. Full soft-body dynamics and rollovers are outside the simulation.
 
-Balanced targets 60 FPS. Performance lowers resolution and disables dynamic sunlight shadows. Ultra increases resolution and draw distance, enables night shadows and adds bloom on WebGPU. Use Balanced for the first race on a laptop. If necessary, append `?webgl` to the game URL to force WebGL 2. Blender Cycles baked the roadside ambient light and tree textures. The car uses six stage-specific reflection maps. The centre mirror renders a live rear view. Runtime headlights, lighting and shadows use rasterization. Acoustic rays against solid scenery adjust spatial engine filtering and echoes. These effects are approximations of light and sound propagation.
+### Multiplayer performance
+
+Start with **Balanced**. Balanced and Performance start in WebGL 2 to reduce CPU work when several opponents are visible. Performance also lowers the resolution and disables dynamic sunlight shadows. Ultra increases draw distance and resolution, enables night shadows and uses WebGPU bloom on supported devices. The renderer is chosen when you open the game. If you switch to Ultra from Balanced, reopen the page to activate bloom. For comparisons you can force a renderer with `?webgl` or `?webgpu`.
+
+**Adaptive resolution in multiplayer** is on by default. During a race, the game reduces the 3D resolution in two steps if the frame rate stays under 48 FPS. It restores resolution after sustained smooth play. The HUD stays sharp. Turn this off in Settings if you prefer a fixed resolution. Your graphics settings apply only to your browser.
+
+The chase camera follows the road grade and car heading independently of the suspension. Solo play interpolates movement between physics ticks, including on high-refresh displays.
+
+The room simulates all contacts and decides times, damage and results. Each browser predicts nearby collisions and smooths small position corrections between room updates. Distant opponents still receive position and damage updates. Respawns and major impacts take effect immediately. This client update works with the existing room Worker.
+
+### Lighting and sound
+
+Blender Cycles baked the roadside ambient light and tree textures. The car uses six stage-specific reflection maps. The centre mirror renders a live rear view. Runtime headlights, lighting and shadows use rasterization. Acoustic rays against solid scenery adjust spatial engine filtering and echoes. These effects are approximations of light and sound propagation.
 
 ## Rebuilding optional assets
 
@@ -113,8 +126,11 @@ For browser tests install the headless Chromium package with `npx playwright-cor
 - `npm run test:rooms` checks 2, 6 and 12 drivers, up to 12 simultaneous co-drivers, capacity limits, live joins, host permissions and shared settings.
 - `npm run test:online` drives two browser sessions in one private race.
 - `npm run test:copilot` checks driver selection, both camera locks, contact settings, live joins, switching drivers and watching a retry in three browser sessions.
-- `npm run test:browser` checks the menus, stages, cockpit, arrows, Ultra rain and resetting conditions. Set GPU=1 to allow WebGPU.
+- `npm run test:browser` checks the menus, stages, cockpit, arrows, Ultra rain and resetting conditions. Set `GPU=1` to exercise WebGPU when available.
 - `npm run test:timing` checks mixed keyboard and simulated controller input, runs simulated drives and reloads six ghost recordings in a temporary browser profile.
+- `npm run test:stream` uses two browser sessions to check a co-driver invite, an interrupted feed, automatic and manual reconnection, a mirror rendering error and a dropped animation frame. The test intentionally raises a simulated exception.
+- `npm run test:chase` measures how far the centre of the car moves on screen in a 120 Hz camera simulation with uneven ticks, rough gravel and off-road driving.
+- `npm run test:performance` measures a joining driver in a local 12-car race at 1920 × 1080. One Chromium session renders the race while the other drivers send throttle inputs over WebSockets. Set `DRIVERS=4` for a smaller grid, `HOST_DRIVER=1` to drive from the host seat, or `DELAY=120 SLOW_CPU=3` to add round-trip delay, jitter and CPU throttling. Use `IMPACT=1` to measure the pileup at the first turn. The straight-line camera and car errors measure the 95th percentile speed difference in m/s. Results depend on hardware, browser, driver position and collision timing.
 - `npm run test:render -- --gpu` measures frame pacing at 1920 × 1080 in staged views including a twelve-car grid with rain. This measures rendering with stationary cars. Real races also involve physics, network timing and browser overhead.
 - `node tests/recovery.mjs` runs an impact in Ultra and verifies the return to checkpoint three in cockpit view.
 - `node tests/inspection.mjs --gpu` captures lighting, rain, the cockpit and crash deformation. The impact preview uses a controlled two-car collision.

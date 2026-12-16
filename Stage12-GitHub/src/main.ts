@@ -17,11 +17,13 @@ import { View } from './view'
 import { paints, trims } from './car'
 import { maxDrivers, maxSpectators, unpack, type Room, type Member } from './wire'
 import { SpectatorFeed } from './spectator'
+import { interpolatePose, renderPose } from './motion'
 const el = (id: string) => document.getElementById(id)!
 const bind = (id: string, fn: () => void) => (el(id).onclick = fn)
 const hide = (id: string, hidden = true) => (el(id).hidden = hidden)
 const config = {
   quality: 1,
+  adaptive: true,
   voice: true,
   volume: 0.42,
   automatic: false,
@@ -51,7 +53,9 @@ try {
 function save() {
   localStorage.setItem('stage12', JSON.stringify({ profile, config, keys }))
 }
-const view = new View(el('road') as HTMLCanvasElement)
+// WebGL submits crowded grids with less CPU work on Apple Silicon.
+// Ultra still starts on WebGPU for its HDR bloom pass.
+const view = new View(el('road') as HTMLCanvasElement, config.quality < 2)
 let setup: Setup = { ...conditions(), stage: 1, night: false, mode: 'time' },
   course: Course
 let sim: Sim | undefined,
@@ -302,11 +306,13 @@ el('overlay').addEventListener('lostpointercapture', () => {
 })
 let last = 0
 function loop(t: number) {
+  // A transient error in a single frame must not end the race loop.
+  requestAnimationFrame(loop)
   const delta = Math.min(0.1, (t - last) / 1000)
   last = t
+  view.adapt(delta, config.adaptive && !menu && room?.phase === 'active')
   if (menu) view.draw(initial(), delta, true, setup.night, shop)
   else run(delta, t)
-  requestAnimationFrame(loop)
 }
 async function start() {
   await view.init()
@@ -326,6 +332,10 @@ let ws: WebSocket | undefined,
   roomCode = '',
   sync = 0
 let authority: State | undefined
+let displayed: State | undefined
+let previousTick: State | undefined
+let pendingAck: number | undefined
+const rivals = new Map<string, Driver>()
 let seq = 0,
   lastSent = 0,
   pendingShift = 0,
@@ -339,6 +349,10 @@ const network = new Map<string, State>(),
   remote = new Map<string, State>(),
   headlights = new Map<string, boolean>(),
   feed = new SpectatorFeed()
+let lastSnapshot = 0,
+  retryStarted = 0,
+  viewerRetries = 0,
+  spectatorAudio = true
 let followID = '',
   ridingID = '',
   passenger = true
@@ -355,7 +369,7 @@ function audio() {
   }
 }
 function settings() {
-  const options = ['voice', 'automatic', 'vibration', 'ghost'] as const
+  const options = ['adaptive', 'voice', 'automatic', 'vibration', 'ghost'] as const
   panel(
     '<small>Stage 12</small><h2>Settings</h2>' +
       row('Graphics', select('quality', ['Performance', 'Balanced', 'Ultra'], config.quality)) +
@@ -370,7 +384,13 @@ function settings() {
       options
         .map((k, i) =>
           row(
-            ['Co-driver calls', 'Automatic gearbox', 'Controller vibration', 'Personal ghost'][i],
+            [
+              'Adaptive resolution in multiplayer',
+              'Co-driver calls',
+              'Automatic gearbox',
+              'Controller vibration',
+              'Personal ghost',
+            ][i],
             '<input id="' + k + '" type="checkbox" ' + (config[k] ? 'checked' : '') + '>',
           ),
         )
@@ -397,6 +417,13 @@ function settings() {
     config.quality = Number(value('quality'))
     view.setQuality(config.quality)
     save()
+    if (
+      config.quality === 2 &&
+      navigator.gpu &&
+      !(view.renderer instanceof WebGPURenderer) &&
+      !new URLSearchParams(location.search).has('webgl')
+    )
+      toast('Ultra enabled. Reopen the game for WebGPU bloom.')
   }
   for (const k of ['volume', 'dead'] as const)
     el(k).oninput = () => {
@@ -437,6 +464,7 @@ function begin() {
   hide('hud', false)
   el('count').textContent = ''
   sim?.free()
+  rivals.clear()
   sim = new Sim(course, !!room && setup.mode === 'race', setup.collisions)
   const entry = room?.players.find((p) => p.id === myID)
   me =
@@ -457,18 +485,23 @@ function begin() {
     if (p.id !== myID) {
       const c = view.opponent(p.id, p.profile, !sim.contact)
       c.root.visible = false
-      if (me && sim.contact) sim.add(p.id, room!.players.indexOf(p))
+      if (me && sim.contact) rivals.set(p.id, sim.add(p.id, room!.players.indexOf(p)))
     }
   resetRun()
 }
 function resetRun() {
-  buffered = 0
+  acc = buffered = 0
+  previousTick = displayed = undefined
+  pendingAck = undefined
   seq = lastSent = 0
   history = []
   network.clear()
   remote.clear()
   headlights.clear()
   feed.clear()
+  lastSnapshot = performance.now()
+  viewerRetries = 0
+  spectatorAudio = true
   ridingID = ''
   hide('ride')
   el('proximity').className = ''
@@ -496,6 +529,7 @@ function returnHome() {
   motor?.quiet()
   sim?.free()
   sim = undefined
+  rivals.clear()
   me = undefined
   close()
   menu = true
@@ -578,12 +612,19 @@ function pausePanel() {
       actions(btn('resume', 'Resume', true), btn('tune', 'Settings')) +
       actions(
         btn('quit', 'Leave'),
+        ...(isViewer() ? [btn('reconnect', 'Reconnect feed')] : []),
         ...(!room || (me && setup.mode === 'time') ? [btn('restart', 'Restart')] : []),
       ),
   )
   bind('resume', resume)
   bind('quit', returnHome)
   bind('tune', settings)
+  if (el('reconnect'))
+    bind('reconnect', () => {
+      resume()
+      viewerRetries = 0
+      reconnectViewer()
+    })
   if (el('restart')) bind('restart', () => (room ? retry() : begin()))
 }
 function resume() {
@@ -666,26 +707,66 @@ function connect(create: boolean) {
   if (create) query.set('new', '1')
   else if (+value('joinSeat')) query.set('watch', '1')
   audio()
+  const endpoint = root.replace(/^http/, 'ws').replace(/\/$/, '') + '/room/' + roomCode
+  if (!URL.canParse(endpoint)) {
+    toast('Invalid room server URL')
+    return
+  }
+  openRoom(new URL(endpoint + '?' + query))
+}
+
+// Only rejoin an existing spectator seat. A driver must never get a second
+// car, lose control of their first car or re-enter a race after finishing.
+function isViewer() {
+  return !me && !menu && (room?.phase === 'active' || room?.phase === 'countdown')
+}
+function reconnectViewer() {
+  if (!ws || !isViewer()) return
+  if (viewerRetries >= 2) {
+    const code = roomCode
+    returnHome()
+    online(code, true)
+    toast('Live feed unavailable. Join again to retry.')
+    return
+  }
+  const previous = ws
+  const url = new URL(previous.url)
+  url.searchParams.delete('new')
+  url.searchParams.set('watch', '1')
+  ws = undefined
+  previous.close()
+  viewerRetries++
+  retryStarted = lastSnapshot = performance.now()
+  feed.clear()
+  view.free = true
+  toast('Reconnecting co-driver…')
+  openRoom(url, true)
+}
+function openRoom(url: URL, reconnecting = false) {
+  const query = url.searchParams
+  const create = query.has('new')
   let socket: WebSocket
   try {
-    socket = new WebSocket(
-      root.replace(/^http/, 'ws').replace(/\/$/, '') + '/room/' + roomCode + '?' + query,
-    )
+    socket = new WebSocket(url)
   } catch {
     toast('Invalid room server URL')
     return
   }
   ws = socket
-  panel('<small>Connecting</small><h2>' + roomCode + '</h2>' + actions(btn('cancel', 'Cancel')))
-  bind('cancel', returnHome)
+  if (!reconnecting) {
+    panel('<small>Connecting</small><h2>' + roomCode + '</h2>' + actions(btn('cancel', 'Cancel')))
+    bind('cancel', returnHome)
+  }
   let fail = 'Connection lost. Check the room server and rejoin.'
-  let offerWatch = false
+  let offerWatch = false,
+    rejected = false,
+    feedStarted = false
   const ping = () => send({ type: 'ping', client: Date.now() })
   const timer = setInterval(() => {
     if (socket === ws) ping()
   }, 5000)
   const timeout = setTimeout(() => {
-    if (socket === ws && !room) {
+    if (socket === ws && (!room || reconnecting)) {
       returnHome()
       toast('Room server did not respond. Please try again.')
     }
@@ -695,6 +776,7 @@ function connect(create: boolean) {
     clearTimeout(timeout)
     clearInterval(timer)
     if (ws === socket) {
+      if (!rejected && isViewer()) return reconnectViewer()
       if (!room && !create) {
         ws = undefined
         myID = ''
@@ -707,6 +789,7 @@ function connect(create: boolean) {
     if (ws !== socket) return
     const m = JSON.parse(e.data)
     if (m.type === 'error') {
+      rejected = true
       fail = m.reason
       offerWatch = m.offerWatch === true
     }
@@ -718,6 +801,7 @@ function connect(create: boolean) {
     if (m.type === 'pong') sync = m.now - (m.client + Date.now()) * 0.5
     if (m.type === 'room') {
       if (!room) sync = m.now - Date.now()
+      if (room?.phase !== 'active' && m.room.phase === 'active') lastSnapshot = performance.now()
       room = m.room as Room
       const change =
         setup.stage !== room.setup.stage ||
@@ -737,26 +821,31 @@ function connect(create: boolean) {
       close()
     }
     if (m.type === 'frame' && sim) {
-      let accepted = 0
+      lastSnapshot = performance.now()
+      if (viewerRetries && lastSnapshot - retryStarted > 8000) viewerRetries = 0
+      if (reconnecting && !feedStarted) {
+        view.free = true
+        feedStarted = true
+        hide('toast')
+      }
       const present = new Set<string>()
       for (const [id, ack, packed, lamps] of m.cars) {
         const v = unpack(packed)
         present.add(id)
         network.set(id, v)
         headlights.set(id, lamps ?? setup.night)
-        const d = sim.drivers.get(id)
-        if (d) sim.restore(d, v)
         if (id === myID) {
           authority = v
-          accepted = ack
+          pendingAck = ack
         }
       }
       for (const id of network.keys()) {
         if (present.has(id)) continue
-        const d = sim.drivers.get(id)
+        const d = rivals.get(id)
         if (d) {
           d.body.setEnabled(false)
-          d.v.status = 'dnf'
+          sim.drivers.delete(id)
+          rivals.delete(id)
         }
         remote.delete(id)
         network.delete(id)
@@ -764,17 +853,39 @@ function connect(create: boolean) {
         const car = view.others.get(id)
         if (car) car.root.visible = false
       }
-      if (!me || finished || authority?.status === 'finished') feed.push(m.now, network)
-      history = history.filter((k) => k.seq > accepted)
-      if (me && authority?.status === 'running') {
-        // Restore the whole grid before reapplying local inputs. Prediction then
-        // respects a rival blocking the line, even between network snapshots.
-        for (const item of history.slice(-12)) {
-          me.input = { ...item.u }
-          sim.tick()
-        }
-      }
+      if (!me || finished || authority?.status === 'finished') feed.push(m.now, network, lastSnapshot)
     }
+  }
+}
+
+// Consume only the newest snapshot per animation frame. The room is still
+// authoritative for the entire grid, including every collision and split.
+function reconcile() {
+  if (pendingAck === undefined || !me || !sim || !authority) return
+  const accepted = pendingAck
+  pendingAck = undefined
+  sim.restore(me, authority)
+  for (const [id, driver] of rivals) {
+    const v = network.get(id)
+    if (!v) continue
+    // Even a head-on closing speed of 130 m/s covers just 26 m in the
+    // 12-tick prediction window. Hysteresis prevents churning bodies.
+    const active = sim.drivers.has(id)
+    if (Math.hypot(v.x - authority.x, v.z - authority.z) > (active ? 38 : 32)) {
+      if (active) {
+        driver.body.setEnabled(false)
+        sim.drivers.delete(id)
+      }
+      continue
+    }
+    if (!active) sim.drivers.set(id, driver)
+    sim.restore(driver, v)
+  }
+  history = history.filter((k) => k.seq > accepted)
+  if (finished || authority.status !== 'running') return
+  for (const item of history.slice(-12)) {
+    me.input = { ...item.u }
+    sim.tick()
   }
 }
 function lobby() {
@@ -800,6 +911,7 @@ function lobby() {
     view.clearOthers()
     sim?.free()
     sim = undefined
+    rivals.clear()
     me = undefined
     menu = true
     view.setCar(profile)
@@ -818,7 +930,10 @@ function lobby() {
       ' co-drivers</small><h2>' +
       roomCode +
       '</h2></div>' +
-      btn('copy', 'Copy invite link') +
+      '<div class="invites">' +
+      btn('copy', 'Driver link') +
+      btn('copyRide', 'Co-driver link') +
+      '</div>' +
       '</div><div class="lobby"><div>' +
       row('Mode', select('mode', ['Live race', 'Time attack'], Number(setup.mode === 'time'))) +
       row(
@@ -913,16 +1028,24 @@ function lobby() {
       })
   }
   bind('exit', returnHome)
-  bind('copy', async () => {
+  const invite = async (watch: boolean) => {
     const link = new URL(location.href)
     link.searchParams.set('room', roomCode)
+    link.searchParams.delete('watch')
+    link.searchParams.delete('follow')
+    if (watch) {
+      link.searchParams.set('watch', '1')
+      link.searchParams.set('follow', observer ? followID : myID)
+    }
     try {
       await navigator.clipboard.writeText(link.href)
-      toast('Invite link copied')
+      toast(watch ? 'Co-driver link copied' : 'Driver link copied')
     } catch {
       toast('Room code   ' + roomCode)
     }
-  })
+  }
+  bind('copy', () => void invite(false))
+  bind('copyRide', () => void invite(true))
   if (host) {
     ;(el('startRoom') as HTMLButtonElement).disabled = !canStart
     bind('startRoom', () => send({ type: 'start' }))
@@ -1069,6 +1192,9 @@ bind('rideCamera', () => act('Camera'))
 // The driver sees the same local prediction used for contact. Passengers
 // instead see the complete grid on a single buffered timeline.
 function showRemote(delta: number, focusID: string, focus: State) {
+  const mirror = perspective(focusID !== myID).first
+  const sin = Math.sin(focus.a),
+    cos = Math.cos(focus.a)
   for (const [id, c] of view.others) {
     if (id === 'pb') continue
     const v = remote.get(id)
@@ -1076,39 +1202,45 @@ function showRemote(delta: number, focusID: string, focus: State) {
       c.root.visible = false
       continue
     }
+    const dx = v.x - focus.x,
+      dz = v.z - focus.z
+    const distance = Math.hypot(dx, dz)
+    // Keep the cockpit mirror, crash camera and nearby cast shadows intact.
+    const inView = distance < 380 && (mirror || focus.respawnTicks || dx * sin - dz * cos > -18)
     const solid = sim!.contact && !v.respawnTicks && v.immune <= 0 && focus.immune <= 0
-    c.root.visible = solid || Math.hypot(v.x - focus.x, v.z - focus.z) > (sim!.contact ? 4.6 : 2.6)
+    c.root.visible = !!inView && (solid || distance > (sim!.contact ? 4.6 : 2.6))
     if (c.root.visible) c.update(v, delta, false, headlights.get(id) ?? setup.night)
   }
 }
-function stepRemote(delta: number) {
+function stepRemote(delta: number, focus: State) {
+  // Non-contact and distant cars only have server samples. Advance those
+  // by the same amount as the driver's prediction, even during a pass.
+  const lead = authority ? clamp(focus.time - authority.time, 0, 0.2) : 0
   for (const [id, v] of network) {
     if (id === myID) continue
-    const prev = remote.get(id),
-      d = { ...(sim?.drivers.get(id)?.v ?? v) }
-    if (
-      prev &&
-      Math.hypot(prev.x - v.x, prev.z - v.z) < 11 &&
-      v.time >= prev.time &&
-      v.immune <= prev.immune + 1
-    ) {
-      const k = 1 - Math.exp(-delta * (sim?.contact ? 47 : 17))
-      d.x = prev.x + (d.x - prev.x) * k
-      d.z = prev.z + (d.z - prev.z) * k
-      d.y = prev.y + (d.y - prev.y) * k
-      d.a = prev.a + Math.atan2(Math.sin(d.a - prev.a), Math.cos(d.a - prev.a)) * k
-    }
-    remote.set(id, d)
+    const predicted = sim?.drivers.get(id)?.v
+    const pose = renderPose(course, remote.get(id), predicted ?? v, delta, predicted ? acc : lead)
+    remote.set(id, pose)
   }
-  showRemote(delta, myID, me!.v)
+  showRemote(delta, myID, focus)
 }
 function spectate(delta: number, t: number) {
   if (!paused) control.read(config.dead, config.automatic, delta)
   if (!room || !sim) return
+  // The room deliberately sends just one snapshot during countdown.
+  // A socket can remain OPEN even if the next updates never arrive.
+  const stalled = isViewer() && t - Math.max(lastSnapshot, stamp) > 2200
+  if (stalled && !document.hidden && ws?.readyState === WebSocket.OPEN) {
+    reconnectViewer()
+    return
+  }
   const candidates = choices()
   const driver = candidates.find((p) => p.id === followID) ?? candidates[0]
-  if (!driver) return
-  feed.read(Date.now() + sync, remote)
+  if (!driver) {
+    el('notice').textContent = 'Waiting for live driver data…'
+    return
+  }
+  feed.read(t, remote)
   followID = driver.id
   const v = remote.get(driver.id) ?? network.get(driver.id)!
   if (ridingID !== driver.id) {
@@ -1145,17 +1277,26 @@ function spectate(delta: number, t: number) {
           ? 'Off course · Recovery in ' + Math.ceil((rejoinTicks - v.offTicks) * dt) + 's'
           : ''
   const next = hud(v, course, standings(driver.id), sim.contact)
-  if (!paused && v.status === 'running') {
-    if (room.phase === 'active' && config.voice && next && !v.respawnTicks) motor?.say(next)
-    motor?.update(v, sim, config.volume, camera.first, remote, driver.id)
-  } else if (!paused) motor?.quiet()
   view.draw(v, delta, false, headlights.get(driver.id) ?? setup.night, false, camera)
+  if (!paused && spectatorAudio) {
+    try {
+      if (v.status === 'running') {
+        if (room.phase === 'active' && config.voice && next && !v.respawnTicks) motor?.say(next)
+        motor?.update(v, sim, config.volume, camera.first, remote, driver.id)
+      } else motor?.quiet()
+    } catch (error) {
+      spectatorAudio = false
+      motor?.quiet()
+      console.warn('Co-driver audio unavailable', error)
+    }
+  }
 }
 let buffered = 0
 function run(delta: number, t: number) {
   if (!sim || room?.phase === 'results') return
   if (watching() && (!me || t >= spectateAfter)) return spectate(delta, t)
   if (!me) return
+  if (room) reconcile()
   const elapsed = (t - stamp) / 1000
   const active = room ? room.phase === 'active' : elapsed >= 0
   if (paused && !room) return
@@ -1176,6 +1317,7 @@ function run(delta: number, t: number) {
       if (room) history.push({ seq: seq + (t > lastSent ? 1 : 0), u: { ...input } })
       if (history.length > 24) history.shift()
       me.input = input
+      if (!room && acc < 2 * dt) previousTick = { ...me.v, wheels: [...me.v.wheels] }
       sim.tick()
       acc -= dt
       if (!room && me.v.status !== 'running') break
@@ -1183,8 +1325,24 @@ function run(delta: number, t: number) {
   }
   const own = authority ?? me.v
   if (!finished && own.status !== 'running') complete(own)
-  if (room) stepRemote(delta)
-  const v = me.v
+  let v = me.v
+  if (room) {
+    displayed =
+      active && !finished && !paused && !waiting
+        ? renderPose(course, displayed, v, delta, acc)
+        : undefined
+    v = displayed ?? v
+  } else if (
+    previousTick &&
+    !finished &&
+    !v.respawnTicks &&
+    !previousTick.respawnTicks &&
+    v.penalty === previousTick.penalty &&
+    v.hit <= previousTick.hit
+  ) {
+    v = interpolatePose(previousTick, v, acc / dt)
+  }
+  if (room) stepRemote(delta, v)
   const proximity = el('proximity')
   if (sim.contact && !finished && v.immune <= 0 && !v.respawnTicks) {
     const closeCars = [...remote.values()].filter(
@@ -1280,7 +1438,11 @@ async function launch() {
     }
   await start()
   const code = url.searchParams.get('room')
-  if (code && /^[A-Z0-9]{6}$/.test(code)) online(code)
+  if (code && /^[A-Z0-9]{6}$/.test(code)) {
+    const watch = url.searchParams.get('watch') === '1'
+    if (watch) followID = url.searchParams.get('follow') ?? ''
+    online(code, watch)
+  }
 }
 launch().catch((e) => {
   console.error(e)

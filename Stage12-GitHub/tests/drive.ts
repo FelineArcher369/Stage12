@@ -424,3 +424,105 @@ assert.equal(shown.get('1')!.x, 102, 'do not sweep the camera across a retry')
 feed.read(1200, shown)
 assert.equal(shown.get('1')!.time, 0)
 console.log('Co-driver interpolation, angle wrap and retry passed')
+
+import { interpolatePose, renderPose } from '../src/motion'
+import { RaceResolution } from '../src/resolution'
+
+{
+  const road = new Course(1)
+  const straight = (time: number) => ({
+    ...initial(),
+    ...road.at(time * 20),
+    time,
+    speed: 20,
+    vz: -20,
+  })
+  // Every third frame the room acknowledges an extra tick. The displayed
+  // car should still move forward at a steady speed between refreshes.
+  for (const hz of [30, 60, 120]) {
+    let shown: ReturnType<typeof initial> = straight(1)
+    let maxError = 0
+    for (let i = 1; i <= hz * 2; i++) {
+      const time = 1 + i / hz + ((i % 3) - 1) * dt
+      const server = straight(time)
+      const before = structuredClone(server)
+      const next = renderPose(road, shown, server, 1 / hz, 0)
+      maxError = Math.max(maxError, Math.abs((shown.z - next.z) * hz - 20))
+      assert(next.time >= shown.time)
+      assert.deepEqual(server, before, 'presentation must leave game state unchanged')
+      shown = next
+    }
+    assert(maxError < 1, 'unexpected speed jumps at ' + hz + ' Hz: ' + maxError)
+  }
+  const prev = straight(2)
+  const live = straight(2 + dt)
+  for (const v of [
+    { ...live, x: 8 },
+    { ...live, x: 0.3, immune: 3 },
+    { ...live, x: 0.3, hit: 0.28 },
+    { ...live, x: 0.3, status: 'finished' as const },
+    { ...live, x: 0.3, respawnTicks: crashTicks },
+    straight(0),
+  ])
+    assert.deepEqual(renderPose(road, prev, v, dt, 0), v, 'snap to an authoritative discontinuity')
+  const angle = renderPose(road, { ...prev, a: Math.PI - 0.01 }, { ...live, a: -Math.PI + 0.01 }, dt, 0)
+  assert(Math.cos(angle.a) < -0.9999, 'angle wrap should never spin the camera')
+}
+{
+  const r = new RaceResolution()
+  const drive = (hz: number, seconds: number) => {
+    for (let i = 0; i < seconds * hz; i++) r.sample(1 / hz, true)
+    return r.scale
+  }
+  r.sample(0.1, true)
+  assert.equal(drive(60, 3), 1, 'ignore one long frame')
+  assert.equal(drive(30, 2), 0.84)
+  assert.equal(drive(30, 3), 0.72)
+  assert.equal(drive(52, 4), 0.72, 'avoid oscillating resolution')
+  assert.equal(drive(60, 28), 1, 'restore image quality after sustained stable frames')
+  drive(35, 5)
+  assert.equal(r.sample(dt, false), 1, 'full resolution outside multiplayer')
+}
+console.log('Multiplayer motion, resets and adaptive resolution passed')
+
+{
+  const from = { ...initial(), time: 8, z: -80, a: Math.PI - 0.03 }
+  const to = { ...from, time: 8 + dt, z: -80.5, a: -Math.PI + 0.03 }
+  const half = interpolatePose(from, to, 0.5)
+  assert.equal(half.z, -80.25)
+  assert(Math.cos(half.a) < -0.99999)
+  assert.equal(interpolatePose(from, { ...to, time: 0 }, 0.5), from)
+  assert.equal(interpolatePose(from, { ...to, penalty: 5 }, 0.5), from)
+}
+{
+  // The room uses Unix time. The viewer uses an independent monotonic
+  // clock. Simulate jitter, a long pause and a driver retry.
+  const stream = new SpectatorFeed()
+  const out = new Map<string, ReturnType<typeof initial>>()
+  const send = (elapsed: number, arrival: number) =>
+    stream.push(
+      1797000000000 + elapsed,
+      new Map([['pilot', { ...initial(), time: elapsed / 1000, z: -elapsed * 0.025 }]]),
+      arrival,
+    )
+  let last = 0
+  for (let i = 0; i < 30; i++) {
+    const jitter = [0, 15, 5, 24][i % 4]
+    send(i * 50, i * 50 + jitter)
+    for (const offset of [25, 40]) {
+      stream.read(i * 50 + offset, out)
+      const next = out.get('pilot')!.time
+      assert(next >= last && next - last < 0.06, 'co-driver playback must advance smoothly')
+      last = next
+    }
+  }
+  assert(last > 1.25)
+  send(5000, 5030)
+  stream.read(5035, out)
+  assert.equal(out.get('pilot')!.time, 5)
+  stream.clear()
+  send(0, 5900)
+  stream.read(5901, out)
+  assert.equal(out.get('pilot')!.time, 0)
+}
+console.log('High-refresh interpolation and delayed passenger playback passed')

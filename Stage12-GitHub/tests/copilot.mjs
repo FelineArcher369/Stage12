@@ -17,7 +17,7 @@ async function open(name, webgl = true) {
       console.log(name, m.text().slice(0, 230))
     }
   })
-  await p.goto(url + (webgl ? '?webgl' : ''))
+  await p.goto(url + (webgl ? '?webgl' : '?webgpu'))
   await p.waitForSelector('#loading', { state: 'hidden', timeout: 45000 }).catch(async (e) => {
     console.log('Loading', name, p.url(), await p.locator('#loading').innerText())
     throw e

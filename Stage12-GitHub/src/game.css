@@ -843,6 +843,16 @@ select {
   border-bottom: 1px solid #ffffff38;
   padding-bottom: 17px;
 }
+.invites {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.invites button {
+  white-space: nowrap;
+  padding: 0.65em 0.9em;
+}
 .roomTop h2 {
   margin: 5px 0 0;
 }
