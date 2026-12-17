@@ -40,6 +40,27 @@ export const offset = (p: P, d: number) => ({
   x: p.x + Math.cos(p.a) * d,
   z: p.z + Math.sin(p.a) * d,
 })
+// Beyond 8 m the terrain rows run east/west. Use this transform for
+// both rendered rocks and their colliders on the outside of a hairpin.
+export function groundAnchor(p: P, d: number) {
+  const near = clamp(d, -8, 8)
+  const q = offset(p, near)
+  q.x += d - near
+  return q
+}
+export type Structure = {
+  kind: 'shop' | 'deck' | 'outcrop' | 'fir'
+  s: number
+  x: number
+  z: number
+  a: number
+  d: number
+  width: number
+  depth: number
+  height: number
+  variant: number
+}
+
 // Each instruction gives a straight, the next absolute heading and the bend length.
 const routes = [
   [
@@ -172,6 +193,7 @@ export class Course {
   path: P[] = []
   turns: Turn[] = []
   walls: Wall[] = []
+  structures: Structure[] = []
   gates: number[] = []
   length: number
   constructor(
@@ -296,6 +318,78 @@ export class Course {
           if (k < 0 && s % 56 === 0) place(s, k, 2.73, 'lamp', 0.123)
           else if (rng() < (k > 0 ? 0.126 : 0.2)) place(s, k, 2.18 + rng() * 1.36, 'palm', 0.19)
           else if (k < 0 && Math.cos(s / 95) < 0.1 && rng() < 0.13) place(s, k, 2.8, 'rock', 0.92)
+        }
+      }
+    }
+    this.placeStructures()
+  }
+
+  // Gameplay geometry has its own seed. Changing grass, quality or lighting
+  // cannot move a facade or rock relative to the room's copy of the stage.
+  private placeStructures() {
+    const rnd = random(6813 + this.id)
+    for (let s = -64; s < this.length + 144; s += 4) {
+      if (tunnel(this.id, s) || bridge(this.id, s)) continue
+      const p = this.at(s)
+      const add = (
+        kind: Structure['kind'],
+        d: number,
+        width: number,
+        height: number,
+        depth: number,
+        variant = 0,
+        a = p.a,
+      ) => {
+        const q = kind === 'shop' || kind === 'deck' ? offset(p, d) : groundAnchor(p, d)
+        this.structures.push({ kind, s, x: q.x, z: q.z, a, d, width, depth, height, variant })
+      }
+      for (const k of [-1, 1]) {
+        if (this.id === 0) {
+          if (
+            s % 20 === 0 &&
+            !this.turns.some(
+              (t) => t.grade === 1 && Math.sign(t.angle) === k && s > t.start - 13 && s < t.end + 13,
+            )
+          )
+            add(
+              'shop',
+              k * (p.w + 14 + 4 * rnd()),
+              17.9,
+              11 + rnd() ** 2 * 78,
+              17.94,
+              Math.floor(4 * rnd()),
+            )
+          continue
+        }
+        const forest = this.id === 1
+        const cut = forest
+          ? k === 1 && Math.sin(s / 83 + 0.26) > 0.32
+          : k === -1 && Math.cos(s / 95) < 0.04
+        if (cut) {
+          const r = 1.67 + 1.75 * rnd()
+          add(
+            'outcrop',
+            k * (p.w + r + 4.7 + rnd() * 1.85),
+            2 * r,
+            1.7 + 2.1 * Math.sin(s * 0.067) ** 2 + 1.4 * rnd(),
+            6 + 4.2 * rnd(),
+            s % 8 === 0 ? 3 : 4,
+            p.a - 0.18 * rnd(),
+          )
+          const w = 0.68 + 1.44 * rnd()
+          add('outcrop', k * (p.w + 5 + w), 2 * w, w * 0.78, w * 2.46, 1, p.a - rnd() * 6.28)
+        }
+        if (forest && rnd() > (k < 0 ? 0.75 : 0.53))
+          add('fir', k * (p.w + 4 + rnd() * 8), 0.31, 9 + rnd() * 10, 0.31)
+        if (
+          !forest &&
+          k === -1 &&
+          s % 36 === 0 &&
+          Math.cos(s / 95) > 0.1 &&
+          !this.turns.some((t) => t.grade === 1 && s > t.start - 13 && s < t.end + 13)
+        ) {
+          const index = Math.abs(s / 36)
+          add('deck', -(p.w + 11.65 + (index % 3) * 0.56) + 0.88, 8.44, 3.66, 8.42, index)
         }
       }
     }

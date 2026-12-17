@@ -1,5 +1,6 @@
 import { WebGPURenderer } from 'three/webgpu'
 import './game.css'
+import { Controls, defaultBindings } from './input'
 import {
   Course,
   conditions,
@@ -13,6 +14,7 @@ import {
   type Profile,
 } from './course'
 import { Sim, initial, dt, rejoinTicks, type State, type Driver } from './sim'
+import { roomVersion } from './vehicle'
 import { View } from './view'
 import { paints, trims } from './car'
 import { maxDrivers, maxSpectators, unpack, type Room, type Member } from './wire'
@@ -35,24 +37,16 @@ const config = {
   vibration: true,
   ghost: true,
 }
-const keys: Record<string, string> = {
-  Throttle: 'KeyW',
-  Brake: 'KeyS',
-  Left: 'KeyA',
-  Right: 'KeyD',
-  Handbrake: 'Space',
-  'Shift up': 'KeyE',
-  'Shift down': 'KeyQ',
-  Camera: 'KeyC',
-  Recover: 'KeyR',
-  Headlights: 'KeyL',
-}
+const keys = { ...defaultBindings }
 let profile: Profile = { name: 'Driver', no: 12, paint: 1 }
 try {
   const saved = JSON.parse(localStorage.getItem('stage12') || '{}')
   Object.assign(profile, saved.profile)
   Object.assign(config, saved.config)
-  Object.assign(keys, saved.keys)
+  for (const action of Object.keys(keys)) {
+    const key = saved.keys?.[action]
+    if (typeof key === 'string' && /^[a-zA-Z0-9]{2,32}$/.test(key)) keys[action] = key
+  }
 } catch {}
 function save() {
   localStorage.setItem('stage12', JSON.stringify({ profile, config, keys }))
@@ -324,7 +318,6 @@ async function start() {
   requestAnimationFrame(loop)
   hide('loading')
 }
-import { Controls } from './input'
 import { ghostAt, record, sample, type RecordRun } from './ghost'
 import { Motor } from './sound'
 let motor: Motor | undefined
@@ -426,7 +419,7 @@ function settings() {
         )
         .join('') +
       '<p>Hold brake at a stop for reverse. Press throttle to return to first. Esc opens the driving menu.</p>' +
-      actions(btn('done', 'Done', true)),
+      actions(btn('resetKeys', 'Reset keys') + btn('done', 'Done', true)),
   )
   Object.keys(keys).forEach((k, i) =>
     bind('bind' + i, () => {
@@ -460,6 +453,13 @@ function settings() {
       if (k === 'ambience') ambientLevel.disabled = !config.ambience
       save()
     }
+  bind('resetKeys', () => {
+    control.capturing = ''
+    control.reset()
+    Object.assign(keys, defaultBindings)
+    save()
+    settings()
+  })
   bind('done', () => {
     control.capturing = ''
     if (menu) close()
@@ -539,6 +539,7 @@ function resetRun() {
   control.reset()
   finished = waiting = false
   view.free = true
+  view.impacts.clear()
   for (const car of [...view.dust, ...view.debris]) car.visible = false
   el('notice').textContent = ''
   el('count').textContent = ''
@@ -718,6 +719,7 @@ function connect(create: boolean) {
       .slice(0, 16) || 'Driver'
   save()
   const query = new URLSearchParams({
+    physics: roomVersion,
     name: profile.name,
     no: String(profile.no),
     paint: String(profile.paint),
@@ -811,7 +813,7 @@ function openRoom(url: URL, reconnecting = false) {
     }
   }
   socket.onmessage = (e) => {
-    if (ws !== socket) return
+    if (ws !== socket || rejected) return
     const m = JSON.parse(e.data)
     if (m.type === 'error') {
       rejected = true
@@ -821,6 +823,12 @@ function openRoom(url: URL, reconnecting = false) {
     if (m.type === 'notice') toast(m.text)
     if (m.type === 'welcome') {
       clearTimeout(timeout)
+      if (m.physics !== roomVersion) {
+        rejected = true
+        fail = 'Room server needs the matching physics update. Solo play is available.'
+        socket.close()
+        return
+      }
       myID = m.id
     }
     if (m.type === 'pong') sync = m.now - (m.client + Date.now()) * 0.5
@@ -1234,7 +1242,10 @@ function showRemote(delta: number, focusID: string, focus: State) {
     const inView = distance < 380 && (mirror || focus.respawnTicks || dx * sin - dz * cos > -18)
     const solid = sim!.contact && !v.respawnTicks && v.immune <= 0 && focus.immune <= 0
     c.root.visible = !!inView && (solid || distance > (sim!.contact ? 4.6 : 2.6))
-    if (c.root.visible) c.update(v, delta, false, headlights.get(id) ?? setup.night)
+    if (c.root.visible) {
+      c.update(v, delta, false, headlights.get(id) ?? setup.night)
+      if (sim!.contact && distance < 55) view.impacts.emit(c, v, delta)
+    }
   }
 }
 function stepRemote(delta: number, focus: State) {
@@ -1303,7 +1314,7 @@ function spectate(delta: number, t: number) {
           ? 'Off course · Recovery in ' + Math.ceil((rejoinTicks - v.offTicks) * dt) + 's'
           : ''
   const next = hud(v, course, standings(driver.id), sim.contact)
-  view.draw(v, delta, false, headlights.get(driver.id) ?? setup.night, false, camera)
+  view.draw(v, delta, false, headlights.get(driver.id) ?? setup.night, false, camera, sim)
   if (!paused && spectatorAudio) {
     try {
       if (v.status === 'running') {
@@ -1344,7 +1355,13 @@ function run(delta: number, t: number) {
       if (room) history.push({ seq: seq + (t > lastSent ? 1 : 0), u: { ...input } })
       if (history.length > 24) history.shift()
       me.input = input
-      if (!room && acc < 2 * dt) previousTick = { ...me.v, wheels: [...me.v.wheels] }
+      if (!room && acc < 2 * dt)
+        previousTick = {
+          ...me.v,
+          wheels: [...me.v.wheels],
+          omega: [...me.v.omega],
+          load: [...me.v.load],
+        }
       sim.tick()
       acc -= dt
       if (!room && me.v.status !== 'running') break
@@ -1461,7 +1478,7 @@ function run(delta: number, t: number) {
     inform('Shift up   ·   ' + keys['Shift up'].replace('Key', '') + ' / RB', t, 360)
   else if (t >= noticeUntil) el('notice').textContent = ''
   el('count').textContent = elapsed < 0 ? String(Math.ceil(-elapsed)) : elapsed < 0.7 ? 'GO' : ''
-  view.draw(v, delta, false, lights, false, camera)
+  view.draw(v, delta, false, lights, false, camera, sim)
 }
 async function launch() {
   const url = new URL(location.href)

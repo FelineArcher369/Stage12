@@ -12,21 +12,25 @@ export type Room = {
   deadline: number
   start: number
 }
-const keys = Object.keys(initial()).filter((k) => !['wheels', 'status'].includes(k)) as Exclude<
-  keyof State,
-  'wheels' | 'status'
->[]
+const base = initial()
+type Numeric = { [K in keyof State]: State[K] extends number ? K : never }[keyof State]
+const keys = (Object.keys(base) as (keyof State)[]).filter(
+  (k): k is Numeric => typeof base[k] === 'number',
+)
+const groups = ['omega', 'load', 'wheels'] as const
+// Keep the order of the scalar fields stable and include the tyre and spring
+// state in every correction. Reconstructing speed from road speed loses lockup.
 export function pack(v: State) {
-  return [
-    ...keys.map((k) => Math.round(v[k] * 10000)),
-    ...v.wheels.map((x) => Math.round(x * 1000)),
-    ['running', 'finished', 'dnf'].indexOf(v.status),
-  ]
+  const data = keys.map((k) => Math.round(v[k] * 10000))
+  for (const key of groups) for (const x of v[key]) data.push(Math.round(x * 1000))
+  data.push(['running', 'finished', 'dnf'].indexOf(v.status))
+  return data
 }
 export function unpack(a: number[]) {
   const v = initial()
-  keys.forEach((k, i) => (v[k] = a[i] / 10000))
-  v.wheels = a.slice(-5, -1).map((x) => x / 1000)
-  v.status = (['running', 'finished', 'dnf'] as const)[a[a.length - 1]]
+  let i = 0
+  for (const k of keys) v[k] = a[i++] / 10000
+  for (const key of groups) for (let j = 0; j < 4; j++) v[key][j] = a[i++] / 1000
+  v.status = (['running', 'finished', 'dnf'] as const)[a[i]]
   return v
 }

@@ -613,9 +613,6 @@ select {
   );
   box-shadow: inset 0 0 10vh var(--flash);
 }
-#hud.impact {
-  --flash: #ce321e94;
-}
 #corners i {
   position: absolute;
   display: block;

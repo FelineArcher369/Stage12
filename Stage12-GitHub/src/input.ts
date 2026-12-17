@@ -1,4 +1,27 @@
 import { clamp, idle } from './course'
+export const defaultBindings: Record<string, string> = {
+  Throttle: 'KeyW',
+  Brake: 'KeyS',
+  Left: 'KeyA',
+  Right: 'KeyD',
+  Handbrake: 'Space',
+  'Shift up': 'KeyE',
+  'Shift down': 'KeyQ',
+  Camera: 'KeyC',
+  Recover: 'KeyR',
+  Headlights: 'KeyL',
+}
+
+const movement: Record<string, string> = {
+  KeyW: 'Throttle',
+  KeyA: 'Left',
+  KeyS: 'Brake',
+  KeyD: 'Right',
+}
+function letter(e: KeyboardEvent) {
+  return /^[a-z]$/i.test(e.key) ? 'Key' + e.key.toUpperCase() : ''
+}
+
 export class Controls {
   held = new Set<string>()
   down = new Map<string, string>()
@@ -18,34 +41,42 @@ export class Controls {
     public remap: () => void,
   ) {
     window.addEventListener('keydown', (e) => {
-      if (e.repeat) return
+      if (e.repeat || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return
+      const labeled = letter(e)
+      const code = e.code && e.code !== 'Unidentified' ? e.code : labeled || e.key
       if (this.capturing) {
-        if (e.code !== 'Escape') {
-          const other = Object.keys(keys).find((k) => keys[k] === e.code)
+        if (code && code !== 'Escape') {
+          const other = Object.keys(keys).find((k) => keys[k] === code)
           if (other) keys[other] = keys[this.capturing]
-          keys[this.capturing] = e.code
+          keys[this.capturing] = code
         }
         this.capturing = ''
         this.remap()
         e.preventDefault()
         return
       }
-      if (e.code === 'Escape') return this.action('Pause')
+      if (code === 'Escape') return this.action('Pause')
       if (
-        (e.target as HTMLElement).matches('input,select') ||
-        !document.getElementById('overlay')!.hidden
+        (e.target instanceof HTMLElement &&
+          (e.target.matches('input,select,textarea') || e.target.isContentEditable)) ||
+        !document.getElementById('overlay')?.hidden
       )
         return
-      const key = Object.keys(keys).find((k) => keys[k] === e.code) ?? this.aliases[e.code]
+      // e.code follows physical positions. Also accept the labelled WASD
+      // letters on layouts like AZERTY, even when an arrow binding is saved.
+      const bound = Object.keys(keys).find((k) => keys[k] === code)
+      const custom = bound && defaultBindings[bound] !== code
+      const key = custom ? bound : (movement[labeled] ?? bound ?? movement[code] ?? this.aliases[code])
       if (!key) return
       e.preventDefault()
-      this.down.set(e.code, key)
+      this.down.set(code, key)
       this.held.add(key)
       this.press(key)
     })
     window.addEventListener('keyup', (e) => {
-      const action = this.down.get(e.code)
-      this.down.delete(e.code)
+      const code = e.code && e.code !== 'Unidentified' ? e.code : letter(e) || e.key
+      const action = this.down.get(code)
+      this.down.delete(code)
       if (action && ![...this.down.values()].includes(action)) this.held.delete(action)
     })
     window.addEventListener('blur', () => {

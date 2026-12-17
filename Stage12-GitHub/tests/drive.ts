@@ -1,3 +1,5 @@
+import './handling'
+import './contacts'
 import { Course, clamp, idle } from '../src/course'
 import { Sim, crashTicks, rejoinTicks, initial, dt } from '../src/sim'
 import { ghostAt, sample } from '../src/ghost'

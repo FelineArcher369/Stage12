@@ -6,7 +6,8 @@ import { Car, paintTexture } from './car'
 import { RaceResolution } from './resolution'
 import { Scenery, loadSurfaces } from './scenery'
 import { Course, clamp, mix, surface, type Profile } from './course'
-import { initial, settle, type State } from './sim'
+import { ImpactFX } from './impactFX'
+import { initial, settle, type Sim, type State } from './sim'
 const V = T.Vector3
 function dispose(root: T.Object3D) {
   root.removeFromParent()
@@ -30,6 +31,11 @@ export class View {
   camera = new T.PerspectiveCamera(65, 1, 0.045, 1000)
   rear = new T.PerspectiveCamera(44, 3.42, 0.18, 155)
   mirror = new T.RenderTarget(384, 112)
+  private sideCameras = [-1, 1].map(() => new T.PerspectiveCamera(38, 1.8, 0.12, 120))
+  private sideTargets: T.RenderTarget[]
+  private mirrorFrame = 0
+  private mirrorReady = [false, false, false]
+  private centerGlass?: T.Mesh
   scenery!: Scenery
   car!: Car
   others = new Map<string, Car>()
@@ -41,7 +47,9 @@ export class View {
   free = true
   frame = 0
   debris: T.Mesh[] = []
-  lastHit = 0
+  impacts!: ImpactFX
+  private lastStrike = 0
+  private crashEye = new V()
   private wasWrecked = false
   private lastImmune = 0
   dust: T.Sprite[] = []
@@ -58,12 +66,17 @@ export class View {
   private chaseRoll = 0
   private chaseHeight = 0
   constructor(canvas: HTMLCanvasElement, preferGL = false) {
+    // Fine roadside detail is reserved for the main camera.
+    this.camera.layers.enable(1)
     const query = new URLSearchParams(location.search)
     const gl = !navigator.gpu || query.has('webgl') || (preferGL && !query.has('webgpu'))
     this.renderer = gl
       ? new WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' })
       : new T.WebGPURenderer({ canvas, antialias: true })
     if (gl) this.mirror = new WebGLRenderTarget(384, 112)
+    this.sideTargets = [-1, 1].map(() =>
+      gl ? new WebGLRenderTarget(216, 120) : new T.RenderTarget(216, 120),
+    )
     this.renderer.toneMapping = T.ACESFilmicToneMapping
     this.renderer.toneMappingExposure = 1.1
     this.renderer.shadowMap.enabled = true
@@ -101,6 +114,7 @@ export class View {
     this.scene = new T.Scene()
     this.others.clear()
     this.scenery = new Scenery(course, night, this.scene)
+    this.impacts = new ImpactFX(this.scene, course)
     this.setCar(profile)
     this.dust = []
     this.trails = []
@@ -170,6 +184,9 @@ export class View {
     }
   }
   setCar(profile: Profile) {
+    this.impacts.clear()
+    this.lastStrike = 0
+    this.wasWrecked = false
     if (this.car) dispose(this.car.root)
     this.car = new Car(profile, this.scenery.course, this.scenery.probe)
     this.scene.add(this.car.root)
@@ -181,7 +198,13 @@ export class View {
     m.scale.x = -1
     m.scale.y = this.renderer instanceof T.WebGPURenderer ? -1 : 1
     m.material.side = T.DoubleSide
+    this.centerGlass = m
+    this.mirrorReady.fill(false)
+    this.mirrorFrame = 0
     this.car.cabin.add(m)
+    this.car.mirrors.forEach((mirror, i) =>
+      mirror.connect(this.sideTargets[i].texture, this.renderer instanceof T.WebGPURenderer),
+    )
   }
   opponent(id: string, profile: Profile, ghost = false) {
     const c = new Car(profile, this.scenery.course, this.scenery.probe, false)
@@ -203,6 +226,46 @@ export class View {
     for (const o of this.others.values()) dispose(o.root)
     this.others.clear()
   }
+  // Rotate the three rear views. Only one low-resolution pass may run per frame.
+  private reflect(local: (x: number, y: number, z: number) => T.Vector3, v: State) {
+    if (!this.mirrorEnabled) return
+    if (this.mirrorFrame >= 3) {
+      if (this.quality === 0 && this.frame % 2) return
+      // Leave a free frame for the main pass in crowded Balanced races.
+      if (this.quality === 1 && this.others.size >= 5 && this.frame % 3 === 0) return
+    }
+    const slot = this.mirrorFrame++ % 3
+    const camera = slot === 0 ? this.rear : this.sideCameras[slot - 1]
+    const target = slot === 0 ? this.mirror : this.sideTargets[slot - 1]
+    if (slot === 0) {
+      camera.position.copy(local(0, 1.53, 2.28))
+      camera.lookAt(local(0, 0.83, 19))
+    } else {
+      const k = slot === 1 ? -1 : 1
+      const fold = clamp(((k < 0 ? v.doorL : v.doorR) - 0.11) * 1.18, 0, 1)
+      camera.position.copy(local(k * 1.09, 1.1, -0.55))
+      camera.lookAt(local(k * (3.22 - 7 * fold), 0.57 - 3.1 * fold, 8.55))
+    }
+    // The car must never sample a target while rendering into that target.
+    const shadowMap = this.renderer instanceof WebGLRenderer ? this.renderer.shadowMap : undefined
+    const shadows = shadowMap?.autoUpdate
+    const visible = this.car.root.visible
+    try {
+      this.car.root.visible = false
+      if (shadowMap) shadowMap.autoUpdate = false
+      this.renderer.setRenderTarget(target as WebGLRenderTarget)
+      this.renderer.render(this.scene, camera)
+      this.mirrorReady[slot] = true
+    } catch (error) {
+      this.mirrorEnabled = false
+      this.mirrorReady.fill(false)
+      console.warn('Rear-view mirror unavailable', error)
+    } finally {
+      this.car.root.visible = visible
+      if (shadowMap) shadowMap.autoUpdate = shadows!
+      this.renderer.setRenderTarget(null)
+    }
+  }
   fx(v: State, dt: number) {
     const sin = Math.sin(v.a),
       cos = Math.cos(v.a)
@@ -213,8 +276,36 @@ export class View {
         o.scale.addScalar(dt * 2.51)
         if (o.material.opacity <= 0) o.visible = false
       }
-    const crash = v.hit > this.lastHit
-    this.lastHit = v.hit
+    this.impacts.emit(this.car, v, dt)
+    this.impacts.advance(dt)
+    const crash = v.strike > this.lastStrike && v.hit > 0 && v.impactSpeed > 3
+    this.lastStrike = v.strike
+    if (crash) {
+      const n = Math.min(8, Math.ceil(v.impactSpeed * 0.42))
+      for (let i = 0; i < n; i++) {
+        const o = this.dust[this.particle++ % this.dust.length]
+        const f = v.impactLong * 1.98 + (Math.random() - 0.5) * 0.64
+        const k = v.impactSide * 0.96 + (Math.random() - 0.5) * 1.3
+        o.position.set(
+          v.x + sin * f + cos * k,
+          v.y + 0.45 + Math.random() * 0.39,
+          v.z - cos * f + sin * k,
+        )
+        o.material.color.set(this.scenery.course.rain > 0.12 ? 0xb2bec4 : 0xb6a798)
+        o.material.opacity = 0.14 + Math.random() * 0.18
+        o.scale.setScalar(0.54 + Math.random() * 0.37)
+        o.visible = true
+      }
+    }
+    if (v.engine > 0.55 && this.frame % 4 === 0) {
+      const o = this.dust[this.particle++ % this.dust.length]
+      const k = (v.dentFR > v.dentFL ? 0.48 : -0.48) + (Math.random() - 0.5) * 0.23
+      o.position.set(v.x + sin * 1.68 + cos * k, v.y + 0.89 + v.pitch * 1.65, v.z - cos * 1.68 + sin * k)
+      o.material.color.set(0xc2c9c9)
+      o.material.opacity = 0.27
+      o.scale.setScalar(0.32)
+      o.visible = true
+    }
     const loose = surface(this.scenery.course.id, v.s) !== 'asphalt'
     for (const o of this.debris) {
       if (o.visible) {
@@ -225,32 +316,29 @@ export class View {
         if ((o.userData.life -= dt) < 0) o.visible = false
       }
     }
-    if (crash || (loose && v.speed > 10)) {
-      for (let i = 0; i < (crash ? 22 : 2); i++) {
+    const rearContact = v.load[2] + v.load[3] > 0.05
+    if (rearContact && loose && v.speed > 10) {
+      for (let i = 0; i < 2; i++) {
         const o = this.debris.find((d) => !d.visible)
         if (!o) break
         const side = Math.random() > 0.5 ? 1 : -1,
-          shift = crash && v.impact > 0 ? 1.85 : -1.54
+          shift = -1.54
         o.visible = true
-        o.userData.life = crash ? 0.94 : 0.36
+        o.userData.life = 0.36
         o.position.set(
           v.x + shift * sin + side * 0.87 * cos,
-          v.y + (crash ? 0.76 : 0.19),
+          v.y + 0.19,
           v.z - shift * cos + side * 0.87 * sin,
         )
-        o.userData.speed = new V(
-          (Math.random() - 0.5) * 6,
-          Math.random() * (crash ? 6 : 2.7),
-          Math.random() * 4,
-        )
-        o.scale.set(crash ? 2.65 : 0.8, crash ? 0.86 : 0.5, crash ? 1.38 : 0.7)
+        o.userData.speed = new V((Math.random() - 0.5) * 6, Math.random() * 2.7, Math.random() * 4)
+        o.scale.set(0.8, 0.5, 0.7)
       }
     }
     if ((this.frame % 2 && v.speed < 14) || v.speed < 3) return
     const hard = surface(this.scenery.course.id, v.s) === 'asphalt'
     const wet = this.scenery.course.rain
     const sliding = v.slip > 2.2 || v.ax < -7.8
-    if (!hard || wet > 0 || sliding || v.engine > 0.48 || v.hit > 0.21) {
+    if (rearContact && (!hard || wet > 0 || sliding)) {
       const side = this.particle % 2 ? 1 : -1,
         o = this.dust[this.particle++ % 50]
       o.visible = true
@@ -259,29 +347,21 @@ export class View {
         v.y + 0.334 - v.pitch * 1.84,
         v.z + 1.84 * cos + side * 0.82 * sin,
       )
-      o.material.color.set(
-        v.hit > 0.21
-          ? 0xff8d29
-          : v.engine > 0.48
-            ? 0x343434
-            : wet > 0
-              ? 0xbac3c6
-              : hard
-                ? 0xcccccc
-                : 0xa47d51,
-      )
+      o.material.color.set(wet > 0 ? 0xbac3c6 : hard ? 0xcccccc : 0xa47d51)
       o.material.opacity = sliding ? 0.74 : wet > 0 ? 0.31 * wet : 0.5
       o.scale.setScalar(0.48 + Math.random() * 0.46)
       if (sliding)
         for (const k of [-1, 1]) {
+          const tyre = k < 0 ? 2 : 3
+          if (v.load[tyre] < 0.02) continue
           const m = this.trails[(this.frame + (k > 0 ? 1 : 0)) % 80]
           m.visible = true
           m.position.set(
             v.x - 1.28 * sin + k * 0.85 * cos,
-            v.y + 0.046 - 1.28 * v.pitch,
+            v.y + 0.046 - 1.275 * Math.sin(v.pitch) + v.wheels[tyre] * Math.cos(v.pitch),
             v.z + 1.28 * cos + k * 0.85 * sin,
           )
-          m.rotation.set(-Math.PI / 2 + v.pitch, -v.a, 0, 'YXZ')
+          m.rotation.set(-Math.PI / 2 + v.grade, -v.a, 0, 'YXZ')
         }
     }
   }
@@ -330,6 +410,7 @@ export class View {
     lights = true,
     garage = false,
     perspective?: { first: boolean; passenger: boolean; locked: boolean },
+    sim?: Sim,
   ) {
     this.frame++
     this.elapsed += dt
@@ -345,15 +426,17 @@ export class View {
     }
     if ((this.wasWrecked && !wreck) || v.immune > this.lastImmune + 1) {
       this.free = true
-      this.lastHit = 0
+      this.lastStrike = 0
+      this.impacts.clear()
       for (const o of [...this.dust, ...this.debris]) o.visible = false
     }
+    const entering = wreck && !this.wasWrecked
     this.wasWrecked = wreck
     this.lastImmune = v.immune
     car.update(v, dt, first, lights)
     const center = new V(v.x, v.y, v.z)
     this.scenery.update(center, v.s, v.a, lights && v.lamps < 1, this.quality, dt)
-    if (!menu && !wreck) this.fx(v, dt)
+    if (!menu) this.fx(v, dt)
     const local = (x: number, y: number, z: number) => car.root.localToWorld(new V(x, y, z))
     const look = new V()
     let fov = 65
@@ -383,9 +466,38 @@ export class View {
     } else {
       camera.clearViewOffset()
       if (cutaway) {
-        const towardFront = v.dentFL + v.dentFR > v.dentRL + v.dentRR
-        const side = Math.abs(v.side) > 2.15 ? -Math.sign(v.side) : v.impactSide < 0 ? -1 : 1
-        camera.position.copy(local(4.32 * side, 2.71, towardFront ? -4.48 : 4.48))
+        if (entering || this.free) {
+          const z = v.dentFL + v.dentFR > v.dentRL + v.dentRR ? -1 : 1
+          const k = v.impactSide < 0 ? -1 : 1
+          // Keep the wreck visible. Choose an unobstructed angle once on
+          // impact so the camera won't fly through a wall or switch sides.
+          const sideImpact = Math.abs(v.impactLong) < 0.62 && Math.abs(v.impactSide) > 0.6
+          const angles = sideImpact
+            ? [
+                [5.86 * k, z * 1.32],
+                [4.32 * k, z * 4.48],
+                [4.32 * k, -z * 4.48],
+                [3 * k, z * 5.48],
+                [3 * k, -z * 5.48],
+              ]
+            : []
+          for (const [x, d] of [
+            ...angles,
+            [4.32 * k, z * 4.48],
+            [-4.32 * k, z * 4.48],
+            [5.86 * k, z * 1.32],
+            [-5.86 * k, z * 1.32],
+            [3.42 * k, -z * 5],
+            [-3.42 * k, -z * 5],
+            [0, -z * 6],
+            [0, z * 6],
+          ]) {
+            this.crashEye.copy(local(x, 2.71, d))
+            if (!sim?.obstructed(v, this.crashEye)) break
+            this.crashEye.copy(local(0.4 * k, 5.05, 1.1))
+          }
+        }
+        camera.position.copy(this.crashEye)
         look.copy(local(0, 0.72, 0))
         fov = 38
         camera.clearViewOffset()
@@ -398,27 +510,22 @@ export class View {
           ),
         )
         look.copy(local((passenger ? -0.65 : 0.65) + 0.52 * v.steer, -0.31, -9))
-        fov = 79
-        if (this.mirrorEnabled && this.frame % 3 === 0) {
-          this.rear.position.copy(local(0, 1.53, 2.28))
-          this.rear.lookAt(local(0, 0.83, 19))
-          // Always restore the main canvas, even on a failed mirror pass.
-          try {
-            this.renderer.setRenderTarget(this.mirror as WebGLRenderTarget)
-            this.renderer.render(this.scene, this.rear)
-          } catch (error) {
-            this.mirrorEnabled = false
-            console.warn('Rear-view mirror unavailable', error)
-          } finally {
-            this.renderer.setRenderTarget(null)
-          }
-        }
+        fov = 79 + 12 * clamp((1.61 - camera.aspect) / 0.29, 0, 1)
+        this.reflect(local, v)
       } else {
         fov = this.chase(v, dt, look)
       }
       // Impact feedback stays brief and cannot accumulate into the next frame.
       if (!wreck && v.hit > 0) camera.position.y += Math.sin(v.hit * 60) * v.hit * (first ? 0.14 : 0.07)
     }
+    if (!first && this.mirrorFrame) {
+      this.mirrorReady.fill(false)
+      this.mirrorFrame = 0
+    }
+    if (this.centerGlass) this.centerGlass.visible = first && this.mirrorReady[0]
+    car.mirrors.forEach((mirror, i) =>
+      mirror.update(i === 0 ? v.doorL : v.doorR, first && this.mirrorReady[i + 1]),
+    )
     this.free = menu
     camera.fov = fov
     camera.updateProjectionMatrix()

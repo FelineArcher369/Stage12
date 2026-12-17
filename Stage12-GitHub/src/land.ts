@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { bridge, clamp, Course, mix, offset, random, type P } from './course'
+import { bridge, clamp, Course, mix, groundAnchor, random, type P } from './course'
 const ease = (a: number, b: number, x: number) => {
   const u = clamp((x - a) / (b - a), 0, 1)
   return u * u * (3 - 2 * u)
@@ -9,8 +9,7 @@ const { sin, cos } = Math
 // The stages progress south to north, so the far hills never fold across a hairpin.
 export function ground(course: Course, p: P, side: number, d: number) {
   const near = Math.min(d, 8)
-  const q = offset(p, side * near)
-  q.x += side * (d - near)
+  const q = groundAnchor(p, side * d)
   const u = near - p.w,
     s = p.s,
     x = q.x,
@@ -208,6 +207,7 @@ export function landscape(
     geo.setAttribute('color', new T.Float32BufferAttribute(tint, 3))
     geo.setAttribute('normal', new T.Float32BufferAttribute(norm, 3))
     const verge = new T.Mesh(geo, grass)
+    verge.layers.set(1) // Too small to resolve in a door mirror.
     verge.receiveShadow = true
     g.add(verge)
   }

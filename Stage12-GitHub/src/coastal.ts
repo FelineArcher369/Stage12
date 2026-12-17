@@ -59,8 +59,8 @@ export function coastalVillage(night: boolean) {
     metalness: 0.48,
     roughness: 0.18,
   })
-  return (stamp: Stamp, p: P, index: number) => {
-    const house = offset(p, -(p.w + 11.65 + (index % 3) * 0.56))
+  return (stamp: Stamp, p: P, index: number, deck: number) => {
+    const house = offset(p, deck - 0.88)
     const floor = 1.57 + (index % 3) * 0.23,
       walls = timber[index % 3]
     function part(

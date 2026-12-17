@@ -104,7 +104,7 @@ try {
     const socket = new WebSocket(
       'ws://localhost:8787/room/' +
         code +
-        '?name=Runner' +
+        '?physics=5&name=Runner' +
         i +
         '&stage=1&no=' +
         i +
@@ -134,6 +134,10 @@ try {
   if (hosting) await page.click('#startRoom')
   else peers[0].send(JSON.stringify({ type: 'start' }))
   await page.waitForSelector('#hud', { state: 'visible' })
+  if (process.env.COCKPIT) {
+    await page.keyboard.press('c')
+    await page.waitForSelector('#hud.inside')
+  }
   if (rate > 1) {
     const cdp = await page.context().newCDPSession(page)
     await cdp.send('Emulation.setCPUThrottlingRate', { rate })
@@ -171,6 +175,7 @@ try {
   console.log(
     JSON.stringify({
       hosting,
+      cockpit: !!process.env.COCKPIT,
       size,
       rate,
       latency,

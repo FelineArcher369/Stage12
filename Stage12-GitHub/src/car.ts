@@ -1,6 +1,7 @@
+import { DoorMirror } from './mirrors'
 import { Windshield } from './rain'
 import { cluster, trip, walnut, paceNotes } from './instruments'
-import { Crumple, fracture } from './damage'
+import { Crumple } from './damage'
 import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
@@ -195,14 +196,14 @@ export class Car {
   tail = new T.MeshBasicMaterial({ color: 0xff1925, side: T.DoubleSide })
   body: T.Mesh
   deformation = new Crumple(this.shell, this.tail, this.led, this.glass)
-  cracks: T.LineSegments[] = []
+  mirrors: DoorMirror[] = []
   windshield?: Windshield
   pendant = new T.Group()
   trip: T.CanvasTexture
   route?: T.CanvasTexture
   private noteTime = 0
   dash: T.CanvasTexture
-  spin = 0
+  spin = [0, 0, 0, 0]
   dashTime = 0
   constructor(
     public profile: Profile,
@@ -259,6 +260,7 @@ export class Car {
         [0.633, h + 0.012, 0],
       ]
     }
+    const skins: ((z: number, t: number, lift: number) => XYZ)[] = []
     const edge = 1.775
     const endProfile = [profileAt(-edge), profileAt(edge)]
     const endPoint = (k: number, t: number, r: number, extra = 0): XYZ => {
@@ -347,9 +349,10 @@ export class Car {
     }
     for (const rear of [false, true])
       for (const k of [-1, 1]) {
-        const cracks = fracture(crown, rear, k)
-        car.add(cracks)
-        this.cracks.push(cracks)
+        this.deformation.crack(
+          (x, y) => crown(mix(rear ? 0.75 : 0.078, rear ? 0.933 : 0.268, y), x, 0.009),
+          (rear ? 2 : 0) + (k > 0 ? 1 : 0),
+        )
       }
     const sidePane = (k: number, u: number, v: number, lift = 0): XYZ => {
       const [x, y, z] = crown(u, 1)
@@ -403,6 +406,10 @@ export class Car {
           }),
         )
       glassArea(this.glass, 0, 0.003)
+      this.deformation.crack(
+        (x, y) => sidePane(k, 0.362 + 0.183 * x, 0.11 + 0.747 * y, 0.009),
+        k < 0 ? 4 : 5,
+      )
 
       patch(
         car,
@@ -626,34 +633,8 @@ export class Car {
           1.16 + 0.092 * u + 0.068 * v,
         ]),
       )
-      pipe(car, dark, 0.025, [x(0.828), 1.014, -0.743], [x(1.013), 1.075, -0.654])
-      const pod = add(
-        car,
-        new T.SphereGeometry(1, segments(22), segments(14)),
-        paint,
-        x(1.034),
-        1.098,
-        -0.652,
-      )
-      pod.scale.set(0.131, 0.067, 0.105)
-      const mirror = add(
-        car,
-        new T.SphereGeometry(1, segments(22), segments(14)),
-        dark,
-        x(1.034),
-        1.098,
-        -0.587,
-      )
-      mirror.scale.set(0.116, 0.058, 0.045)
-      const lens = add(
-        car,
-        new T.SphereGeometry(1, segments(22), segments(14)),
-        alloy,
-        x(1.034),
-        1.098,
-        -0.561,
-      )
-      lens.scale.set(0.103, 0.047, 0.024)
+      const mirror = new DoorMirror(car, side, paint, dark, alloy, local)
+      if (local) this.mirrors.push(mirror)
       box(car, dark, [0.043, 0.029, 0.162], [x(0.91), 0.857, 0.285], 0.013)
       box(car, rubber, [0.121, 0.069, 1.65], [x(0.881), 0.206, 0], 0.029)
       for (const k of [-1, 1]) {
@@ -702,6 +683,7 @@ export class Car {
           b = profile[j + 1]
         return [x(mix(a[0], b[0], u - j) + lift), mix(a[1], b[1], u - j), z]
       }
+      skins.push(skin)
       for (const z of [-0.732, 0.481])
         patch(
           car,
@@ -967,6 +949,17 @@ export class Car {
       }
     car.add(this.body)
     this.deformation.prepare(this.root)
+    if (local)
+      skins.forEach((skin, i) => {
+        const k = i ? 1 : -1
+        this.deformation.mark((u, v) => skin(mix(-0.79, 0.78, u), v, 0.006), 4 + i)
+        for (const end of [-1, 1]) {
+          this.deformation.mark(
+            (u, v) => endPoint(end, k * (0.36 + 0.629 * u), 2 + v * 10.4, v > 0.55 ? 0.027 : 0.016),
+            i + (end > 0 ? 2 : 0),
+          )
+        }
+      })
     const shadow = paintTexture(128, 128, (g) => {
       const r = g.createRadialGradient(64, 64, 34, 64, 64, 64)
       r.addColorStop(0, '#000e')
@@ -1040,7 +1033,6 @@ export class Car {
     this.cabin.visible = first
     this.led.color.set(lights && v.lamps < 1 ? '#fff7d6' : '#82929b')
     this.tail.color.set(v.ax < -2 ? '#ff4628' : '#ba101b')
-    this.spin += ((dt * v.speed) / 0.347) * (v.gear < 0 ? 1 : -1)
     const corners = [v.dentFL, v.dentFR, v.dentRL, v.dentRR]
     this.wheels.forEach((o, i) => {
       o.rotation.set(0, i < 2 ? -v.steer : 0, 0, 'YXZ')
@@ -1053,14 +1045,15 @@ export class Car {
       const setback = clamp((corners[i] - 0.27) * 0.17 + (bent ? v.axle * 0.059 : 0), 0, 0.24)
       o.position.z = (i < 2 ? -1 : 1) * (1.275 - setback)
       const flat = v.tyre > 1 && bent
-      o.rotateX(this.spin)
+      this.spin[i] = (this.spin[i] - dt * v.omega[i]) % (Math.PI * 2)
+      o.rotateX(this.spin[i])
       o.scale.set(1, flat ? 0.82 : 1, flat ? 0.82 : 1)
       o.position.y = 0.346 + v.wheels[i] - (flat ? 0.062 : 0)
       const shadow = this.shadows[i]
       if (shadow) {
         shadow.position.z = o.position.z
         shadow.position.y = v.wheels[i] + 0.031
-        shadow.visible = v.wheels[i] > -0.111
+        shadow.visible = v.load[i] > 0.02
       }
     })
     const rear = Math.max(v.dentRL, v.dentRR)
@@ -1069,9 +1062,6 @@ export class Car {
     this.wing.rotation.x = 0.043 * rear
     this.wing.position.z = -0.081 * rear
     this.deformation.update(v)
-    this.cracks.forEach((o, i) => {
-      o.visible = corners[i] > 0.32 || v.body > 1.12
-    })
     if (first) {
       this.windshield?.update(dt, !tunnel(this.course.id, v.s))
       this.pendant.rotation.z += (-v.ay * 0.034 - this.pendant.rotation.z) * (1 - Math.exp(-dt * 5))

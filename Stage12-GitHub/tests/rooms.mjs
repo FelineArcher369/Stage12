@@ -12,9 +12,17 @@ async function until(test, max = 6000) {
     'Timeout ' + test.toString() + ' ' + JSON.stringify(all.map((c) => [c.id, c.phase, c.error])),
   )
 }
-async function join(n, code, watch = false) {
+async function join(n, code, watch = false, version = '5') {
   const socket = new WebSocket(
-    root + '/room/' + code + '?name=Test' + n + (n === 0 ? '&new=1' : '') + (watch ? '&watch=1' : ''),
+    root +
+      '/room/' +
+      code +
+      '?physics=' +
+      version +
+      '&name=Test' +
+      n +
+      (n === 0 ? '&new=1' : '') +
+      (watch ? '&watch=1' : ''),
   )
   const c = { socket, frames: 0, send: (m) => socket.send(JSON.stringify(m)) }
   all.push(c)
@@ -25,6 +33,7 @@ async function join(n, code, watch = false) {
         c.error = msg.reason
         break
       case 'welcome':
+        assert.equal(msg.physics, version)
         c.id = msg.id
         break
       case 'room':
@@ -44,6 +53,7 @@ async function join(n, code, watch = false) {
   return c
 }
 try {
+  assert.match((await join(0, 'OLD123', false, '4')).error, /Refresh/)
   for (const n of [2, 6, 12]) {
     const code = Math.random().toString(36).slice(2, 8).toUpperCase()
     const players = []

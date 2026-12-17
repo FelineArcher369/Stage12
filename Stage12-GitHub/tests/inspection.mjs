@@ -81,7 +81,7 @@ try {
               ),
             )
           }
-          for (let i = 0; i < 55; i++) sim.tick()
+          for (let i = 0; i < 55 && !driver.v.respawnTicks; i++) sim.tick()
           Object.assign(data[0], driver.v)
           sim.free()
           if (!data[0].respawnTicks || data[0].dentFL + data[0].dentFR < 0.7)
@@ -125,16 +125,20 @@ try {
             body: 1.27,
             bentWheel: 0,
             impactSide: -0.77,
-            impact: 1,
+            impactLong: 1,
             respawnTicks: 80,
           })
       },
       [i, night, where, name, rain, quality],
     )
     await p.waitForTimeout(660)
-    await p.evaluate(() => {
-      for (let i = 0; i < 14; i++) paint()
-    })
+    await p.evaluate(async (impact) => {
+      for (let i = 0; i < (impact ? 8 : 14); i++) {
+        await new Promise(requestAnimationFrame)
+        paint()
+      }
+      if (impact && !v.impacts.chips.mesh.count) throw Error('Impact fragments missing')
+    }, name === 'impact')
     await p.screenshot({ path: '.artifacts/' + name + '.png' })
   }
   if (errors) throw Error(errors + ' errors')

@@ -19,6 +19,15 @@ try {
     await p.waitForTimeout(640)
     await p.screenshot({ path: '.artifacts/' + name + '.png', timeout: 45000 })
   }
+  await p.addInitScript(() => {
+    localStorage.setItem(
+      'stage12',
+      JSON.stringify({
+        keys: { Throttle: 'ArrowUp', Brake: 'ArrowDown', Left: 'ArrowLeft', Right: 'ArrowRight' },
+        config: { voice: false },
+      }),
+    )
+  })
   await p.goto((process.env.GAME_URL ?? 'http://127.0.0.1:5173/') + (process.env.GPU ? '?webgpu' : ''))
   await p.waitForSelector('#loading', { state: 'hidden' })
   await p.click('#play')
@@ -28,7 +37,17 @@ try {
   await p.waitForTimeout(1400)
   await p.keyboard.press('e')
   await p.waitForTimeout(1750)
+  await p.waitForFunction(
+    () => parseInt(document.querySelector('#raceinfo b').textContent) > 0,
+    undefined,
+    { timeout: 6500 },
+  )
   await p.keyboard.up('w')
+  for (const k of ['a', 'd', 's']) {
+    await p.keyboard.down(k)
+    await p.waitForTimeout(135)
+    await p.keyboard.up(k)
+  }
   await snap('drive')
   console.log('hud', await p.locator('#hud').innerText())
   await p.keyboard.press('c')
@@ -50,6 +69,10 @@ try {
   await p.click('#quit')
   await p.click('#map1')
   await p.click('#settings')
+  await p.click('#resetKeys')
+  const saved = await p.evaluate(() => JSON.parse(localStorage.getItem('stage12')))
+  assert.equal(saved.keys.Throttle, 'KeyW')
+  assert.equal(saved.config.voice, false)
   await p.selectOption('#quality', '2')
   await p.click('#done')
   await p.click('#conditions')

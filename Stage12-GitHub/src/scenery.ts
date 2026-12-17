@@ -502,6 +502,49 @@ export class Scenery {
           }
         }
       }
+      for (const item of course.structures) {
+        if (item.s < start || item.s >= end) continue
+        const { d, height: h, s } = item,
+          p = course.at(s),
+          k = Math.sign(d)
+        if (item.kind === 'shop') {
+          stamp(unit, towers[item.variant], p, d, h / 2 - 2, [16, h + 4, 16 + rnd() * 4])
+          stamp(unit, black, p, d, h, [12, 1.33, 14])
+          const frontage = item.width,
+            depth = item.depth
+          stamp(unit, shop!, p, d, 1.94, [frontage, 4.1, depth])
+          const front = offset(p, d - (k * frontage) / 2)
+          this.facades.push({
+            s,
+            x: front.x,
+            z: front.z,
+            nx: Math.cos(p.a),
+            nz: Math.sin(p.a),
+            half: depth / 2,
+          })
+          stamp(unit, black, p, d, 4.04, [18.12, 0.35, 18.1])
+          stamp(unit, concrete, p, d, 0.11, [18.36, 0.32, 18.4])
+          stamp(unit, metal, p, d, 3.41, [19, 0.19, 18.32])
+          stamp(unit, night ? lights : metal, p, d, 3.32, [18.83, 0.046, 18.17])
+          stamp(unit, towers[2], p, k * 54, 16, [30, 60 + rnd() * 75, 26])
+        } else if (item.kind === 'fir') {
+          stamp(trunk, wood, p, d, h * 0.27 - 0.4, [0.31, h * 0.64, 0.31])
+          stamp(fir, branches, p, d, -0.26, [0.87 * h, h, 0.87 * h], rnd() * 3, 0, rnd() * 0.054 - 0.027)
+        } else if (item.kind === 'outcrop') {
+          const small = item.variant === 1
+          stamp(
+            stone[item.variant],
+            granite,
+            p,
+            d,
+            small ? -0.31 : -0.56,
+            [item.width / 2, h, item.depth / 2],
+            p.a - item.a,
+            small ? 0 : 0.06,
+            small ? 0 : -k * 0.163,
+          )
+        } else if (village) village(stamp, p, item.variant, d)
+      }
       // Solid objects are instanced from the server's collision list.
       for (const item of course.obstacles) {
         if (item.s < start || item.s >= end) continue
@@ -586,26 +629,6 @@ export class Scenery {
             stamp(trunk, k < 0 ? red : marker, p, d, 0.547, [0.128, 0.075, 0.128])
           }
           if (!city && !bridge(id, s)) {
-            const cut = woods
-              ? k === 1 && Math.sin(s / 83 + 0.26) > 0.32
-              : k === -1 && Math.cos(s / 95) < 0.04
-            if (cut) {
-              const h = 1.7 + 2.1 * Math.sin(s * 0.067) ** 2 + 1.4 * rnd(),
-                r = 1.67 + rnd() * 1.75
-              stamp(
-                stone[3 + (s % 8 === 0 ? 0 : 1)],
-                granite,
-                p,
-                side(r + 4.7 + rnd() * 1.85),
-                -0.56,
-                [r, h, 3 + rnd() * 2.1],
-                p.a + 0.18 * rnd(),
-                0.12 * rnd(),
-                -k * 0.163,
-              )
-              const w = 0.68 + 1.44 * rnd()
-              stamp(stone[1], granite, p, side(5 + w), -0.31, [w, w * 0.78, w * 1.23], rnd() * 6.28)
-            }
             if ((woods || k < 0) && Math.sin(s * 0.061 + k) + rnd() > 0.14) {
               for (let j = 0; j < (woods ? 6 : 3); j++) {
                 const h = 0.29 + rnd() ** 2 * (woods ? 0.83 : 1.22)
@@ -658,53 +681,8 @@ export class Scenery {
               s,
             )
           }
-          if (city) {
-            if (
-              s % 20 === 0 &&
-              !course.turns.some(
-                (t) => t.grade === 1 && Math.sign(t.angle) === k && s > t.start - 13 && s < t.end + 13,
-              )
-            ) {
-              const h = 11 + rnd() ** 2 * 78,
-                d = side(14 + rnd() * 4)
-              stamp(unit, towers[Math.floor(rnd() * 4)], p, d, h / 2 - 2, [16, h + 4, 16 + rnd() * 4])
-              stamp(unit, black, p, d, h, [12, 1.33, 14])
-              const frontage = 17.9,
-                depth = 17.94
-              stamp(unit, shop!, p, d, 1.94, [frontage, 4.1, depth])
-              const front = offset(p, d - (k * frontage) / 2)
-              this.facades.push({
-                s,
-                x: front.x,
-                z: front.z,
-                nx: Math.cos(p.a),
-                nz: Math.sin(p.a),
-                half: depth / 2,
-              })
-              stamp(unit, black, p, d, 4.04, [18.12, 0.35, 18.1])
-              stamp(unit, concrete, p, d, 0.11, [18.36, 0.32, 18.4])
-              stamp(unit, metal, p, d, 3.41, [19, 0.19, 18.32])
-              stamp(unit, night ? lights : metal, p, d, 3.32, [18.83, 0.046, 18.17])
-              stamp(unit, towers[2], p, side(54), 16, [30, 60 + rnd() * 75, 26])
-            }
-          } else if (!bridge(id, s)) {
+          if (!city && !bridge(id, s)) {
             if (woods) {
-              if (rnd() > (k < 0 ? 0.75 : 0.53)) {
-                const h = 9 + rnd() * 10,
-                  d = side(4 + rnd() * 8)
-                stamp(trunk, wood, p, d, h * 0.27 - 0.4, [0.31, h * 0.64, 0.31])
-                stamp(
-                  fir,
-                  branches,
-                  p,
-                  d,
-                  -0.26,
-                  [0.87 * h, h, 0.87 * h],
-                  rnd() * 3,
-                  0,
-                  rnd() * 0.054 - 0.027,
-                )
-              }
               for (let j = 0; j < 4; j++) {
                 if (j > 1 && (s / 4 + j) % 2 === 0) continue
                 const h = 10 + rnd() * 14,
@@ -722,14 +700,6 @@ export class Scenery {
                 stamp(crown, palmMat, q, d, h - 0.28, [7.4, 7.4, 7.4], s + j)
               }
             }
-            if (
-              village &&
-              k === -1 &&
-              s % 36 === 0 &&
-              Math.cos(s / 95) > 0.1 &&
-              !course.turns.some((t) => t.grade === 1 && s > t.start - 13 && s < t.end + 13)
-            )
-              village(stamp, p, Math.abs(s / 36))
           }
         }
       }
@@ -772,6 +742,8 @@ export class Scenery {
             instances.forEach((m, i) => o.setMatrixAt(i, m))
             o.castShadow =
               (shape !== quad || mat === pine || mat === oak) && mat !== leaves && shape !== stone[0]
+            // Omit small gravel and low ferns from the rear cameras only.
+            if (mat === leaves || shape === stone[0]) o.layers.set(1)
             o.receiveShadow = true
             g.add(o)
           }

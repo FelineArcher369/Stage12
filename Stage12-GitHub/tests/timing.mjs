@@ -9,7 +9,7 @@ try {
   const url = 'http://127.0.0.1:5173/check-replays'
   await p.goto(url)
   const controls = await p.evaluate(async () => {
-    const { Controls } = await import('/src/input.ts')
+    const { Controls, defaultBindings } = await import('/src/input.ts')
     document.body.innerHTML = '<div id="overlay" hidden></div>'
     const events = []
     const keys = new Controls(
@@ -32,6 +32,34 @@ try {
     fire('ArrowRight')
     const right = read()
     keys.reset()
+    // Saved arrows and labelled letters must keep working together. The
+    // French A key reports KeyQ and must not trigger the default downshift.
+    Object.assign(keys.keys, defaultBindings, {
+      Throttle: 'ArrowUp',
+      Left: 'ArrowLeft',
+      Right: 'ArrowRight',
+      Brake: 'ArrowDown',
+    })
+    const event = (key, code, down = true) =>
+      document.body.dispatchEvent(
+        new KeyboardEvent(down ? 'keydown' : 'keyup', { key, code, bubbles: true }),
+      )
+    event('W', 'KeyZ')
+    event('a', 'KeyQ')
+    const azerty = read()
+    event('a', 'KeyQ', false)
+    event('w', 'KeyZ', false)
+    event('s', '')
+    event('D', 'Unidentified')
+    const letters = read()
+    event('s', '', false)
+    event('d', 'Unidentified', false)
+    const released = read()
+    keys.keys.Camera = 'KeyW'
+    event('w', 'KeyW')
+    const custom = read()
+    event('w', 'KeyW', false)
+    keys.reset()
     const buttons = Array.from({ length: 16 }, (_, i) => ({
       value: i === 7 ? 0.55 : 0,
       pressed: i === 5,
@@ -49,6 +77,17 @@ try {
       read()
     }
     return [
+      [
+        azerty.throttle,
+        azerty.steer,
+        azerty.shift,
+        letters.brake,
+        letters.steer,
+        released.throttle,
+        released.brake,
+        released.steer,
+        custom.throttle,
+      ],
       combined,
       left.throttle,
       left.brake,
@@ -61,7 +100,19 @@ try {
       events,
     ]
   })
-  assert.deepEqual(controls, [1, 0, 1, -1, 1, 0.55, true, 1, 0, ['Left', 'Right', 'Camera']])
+  assert.deepEqual(controls, [
+    [1, -1, 0, 1, 1, 0, 0, 0, 0],
+    1,
+    0,
+    1,
+    -1,
+    1,
+    0.55,
+    true,
+    1,
+    0,
+    ['Left', 'Right', 'Camera'],
+  ])
   console.log('Mixed arrows and WASD plus simulated standard controller passed')
   const results = await p.evaluate(async () => {
     const [{ record, sample, ghostAt }, { Sim }, { Course, clamp, idle }] = await Promise.all([

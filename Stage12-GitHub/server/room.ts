@@ -1,11 +1,13 @@
 import { Course, conditions, clamp, idle, type Setup, type Profile } from '../src/course'
+import { roomVersion } from '../src/vehicle'
 import { Sim } from '../src/sim'
 import { maxDrivers, maxSpectators, pack, type Room } from '../src/wire'
 type Env = { ROOMS: DurableObjectNamespace; ALLOWED_ORIGIN?: string }
 export default {
   fetch(req: Request, env: Env) {
     const path = new URL(req.url).pathname
-    if (path === '/health') return new Response('Stage 12 rooms online')
+    if (path === '/health')
+      return new Response('Stage 12 rooms online', { headers: { 'X-Stage12-Physics': roomVersion } })
     if (!/^\/room\/[A-Z0-9]{6}$/.test(path) || req.headers.get('Upgrade') !== 'websocket')
       return new Response('Room not found', { status: 404 })
     if (env.ALLOWED_ORIGIN && env.ALLOWED_ORIGIN !== req.headers.get('Origin'))
@@ -75,7 +77,9 @@ export class RaceRoom {
       ws.send(JSON.stringify({ type: 'error', reason, offerWatch }))
       ws.close(1000, reason)
     }
-    if (creating && this.peers.size) fail('Code already in use. Try creating again.')
+    if (url.searchParams.get('physics') !== roomVersion)
+      fail('Physics update required. Refresh the game and rejoin.')
+    else if (creating && this.peers.size) fail('Code already in use. Try creating again.')
     else if (!creating && !this.peers.size) fail('No room with that code.')
     else if (this.state.phase === 'results')
       fail('Round finished. Join when the host returns to the lobby.')
@@ -114,7 +118,7 @@ export class RaceRoom {
         })
       }
       this.peers.set(id, c)
-      ws.send(JSON.stringify({ type: 'welcome', id }))
+      ws.send(JSON.stringify({ type: 'welcome', id, physics: roomVersion }))
       ws.addEventListener('message', (e) => {
         if (typeof e.data !== 'string' || e.data.length > 1024) return
         try {

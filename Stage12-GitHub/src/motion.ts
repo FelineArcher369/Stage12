@@ -37,6 +37,8 @@ export function interpolatePose(a: State, b: State, t: number) {
     pose[key] = mix(a[key], b[key], t)
   const angle = b.a - a.a
   pose.a += Math.atan2(Math.sin(angle), Math.cos(angle)) * t
+  pose.omega = a.omega.map((w, i) => mix(w, b.omega[i], t))
+  pose.load = a.load.map((w, i) => mix(w, b.load[i], t))
   pose.wheels = a.wheels.map((wheel, i) => mix(wheel, b.wheels[i], t))
   return pose
 }

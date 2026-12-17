@@ -141,7 +141,8 @@ export function hud(v: State, course: Course, info: string, contact: boolean) {
   timer.nodeValue = ' ' + clock(v.time + v.penalty)
   update('splits', info)
   const warnings = [
-    v.body > 0.1 ? 'BODY ' + Math.round(Math.min(1, v.body) * 100) + '%' : '',
+    v.scrape > 0.1 ? 'SCRAPE' : v.hit > 0 && v.body < 0.1 ? 'CONTACT' : '',
+    v.body > 0.009 ? 'BODY ' + Math.round(Math.min(1, v.body) * 100) + '%' : '',
     v.engine > 0.24 ? 'ENGINE ' + Math.round(v.engine * 100) + '%' : '',
     v.tyre >= 1 ? 'PUNCTURE' : '',
     v.axle > 0.3 ? 'SUSPENSION' : '',
@@ -151,7 +152,11 @@ export function hud(v: State, course: Course, info: string, contact: boolean) {
     v.immune > 0 && contact ? 'GHOST ' + Math.ceil(v.immune) + 's' : '',
   ].filter(Boolean)
   update('damageWarning', warnings.length ? '<strong>' + warnings.join(' · ') + '</strong>' : '')
-  hud.classList.toggle('impact', v.hit > 0.16)
+  const intensity = clamp(v.hit * 3.6, 0, 1) * clamp(0.17 + v.impactSpeed * 0.023, 0.17, 0.57)
+  hud.style.setProperty(
+    '--flash',
+    intensity > 0 ? 'rgba(206,50,30,' + intensity.toFixed(2) + ')' : 'transparent',
+  )
   hud.style.setProperty('--rush', String(Math.round(clamp((v.speed - 13) / 36, 0, 1) * 32) / 32))
   const next = turns[0]
   return next && next.start > v.s && next.start - v.s < clamp(v.speed * 4.5, 68, 188) ? next : undefined
